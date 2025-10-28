@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Wrapper script for npmlens-mcp that ensures clean stdio for MCP communication.
+ * Wrapper script for packagelens-mcp that ensures clean stdio for MCP communication.
  * This script directly runs the built index.js to avoid package manager output.
  */
 

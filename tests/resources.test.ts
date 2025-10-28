@@ -4,6 +4,7 @@ import * as npm from "../src/npm.js";
 import * as downloads from "../src/downloads.js";
 import * as github from "../src/github.js";
 import * as cache from "../src/cache.js";
+import * as providers from "../src/providers.js";
 
 describe("resources", () => {
   beforeEach(() => {
@@ -121,12 +122,7 @@ describe("resources", () => {
       });
 
       const result = await handleResourceRead("npm://package/test-pkg/version/3.0.0");
-       
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.contents[0].text);
-       
-         
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const data = JSON.parse(result.contents[0].text) as { version?: string };
       expect(data.version).toBe("3.0.0");
     });
 
@@ -153,12 +149,7 @@ describe("resources", () => {
       const result = await handleResourceRead("npm:downloads/test-pkg/week");
       expect(result.contents).toHaveLength(1);
       expect(result.contents[0].mimeType).toBe("application/json");
-       
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.contents[0].text);
-       
-         
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const data = JSON.parse(result.contents[0].text) as { downloads?: number };
       expect(data.downloads).toBe(5000);
     });
 
@@ -210,16 +201,10 @@ describe("resources", () => {
         const result = await handleResourceRead("npm://package/test-pkg");
         expect(result.contents).toHaveLength(1);
         expect(result.contents[0].mimeType).toBe("application/json");
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const data = JSON.parse(result.contents[0].text);
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        const data = JSON.parse(result.contents[0].text) as { name?: string; weeklyDownloads?: number; github?: { stars?: number } };
         expect(data.name).toBe("test-pkg");
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         expect(data.weeklyDownloads).toBe(1000);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        expect(data.github.stars).toBe(100);
+        expect(data.github?.stars).toBe(100);
       });
 
       it("uses cache for package info", async () => {
@@ -237,17 +222,20 @@ describe("resources", () => {
         vi.spyOn(github, "fetchGithubRepo").mockResolvedValue(undefined);
 
         const result = await handleResourceRead("npm://package/missing-pkg");
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const data = JSON.parse(result.contents[0].text);
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        const data = JSON.parse(result.contents[0].text) as { name?: string; version?: string; weeklyDownloads?: number };
         expect(data.name).toBe("missing-pkg");
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         expect(data.version).toBeUndefined();
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         expect(data.weeklyDownloads).toBe(0);
+      });
+
+      it("falls back to input name when meta.name is undefined", async () => {
+        vi.spyOn(npm, "getReadme").mockResolvedValue({ name: undefined as unknown as string, version: "1.0.0" });
+        vi.spyOn(downloads, "downloadsLast").mockResolvedValue({ downloads: 100, start: "", end: "", package: "test-pkg" });
+        vi.spyOn(github, "fetchGithubRepo").mockResolvedValue(undefined);
+
+        const result = await handleResourceRead("npm://package/fallback-pkg");
+        const data = JSON.parse(result.contents[0].text) as { name?: string };
+        expect(data.name).toBe("fallback-pkg");
       });
 
       it("returns README for npm://package/{name}/readme", async () => {
@@ -271,10 +259,7 @@ describe("resources", () => {
 
         const result = await handleResourceRead("npm://package/test-pkg/version/2.0.0");
         expect(result.contents[0].mimeType).toBe("application/json");
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const data = JSON.parse(result.contents[0].text);
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        const data = JSON.parse(result.contents[0].text) as { version?: string };
         expect(data.version).toBe("2.0.0");
       });
 
@@ -298,10 +283,7 @@ describe("resources", () => {
 
         const result = await handleResourceRead("npm://package/test-pkg/downloads/last-week");
         expect(result.contents[0].mimeType).toBe("application/json");
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const data = JSON.parse(result.contents[0].text);
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        const data = JSON.parse(result.contents[0].text) as { downloads?: number };
         expect(data.downloads).toBe(2000);
       });
 
@@ -370,10 +352,7 @@ describe("resources", () => {
         vi.spyOn(github, "fetchGithubRepo").mockResolvedValue(undefined);
 
         const result = await handleResourceRead("npm://package/test-pkg");
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const data = JSON.parse(result.contents[0].text);
-         
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        const data = JSON.parse(result.contents[0].text) as { github?: unknown };
         expect(data.github).toBeNull();
       });
     });
@@ -384,6 +363,88 @@ describe("resources", () => {
 
     it("throws error for unknown template URI", async () => {
       await expect(handleResourceRead("npm://unknown/template")).rejects.toThrow("Unknown resource");
+    });
+  });
+
+  describe("other ecosystems", () => {
+    it("returns package info for pypi://package/{name}", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "requests", version: "2", homepage: "h", repository: "s" });
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 42, package: "requests" });
+      const res = await handleResourceRead("pypi://package/requests");
+      expect(res.contents[0].mimeType).toBe("application/json");
+      const data = JSON.parse(res.contents[0].text) as { name: string; weeklyDownloads: number };
+      expect(data.name).toBe("requests");
+      expect(data.weeklyDownloads).toBe(42);
+    });
+
+    it("returns package info for rubygems://package/{name}", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "rails", version: "1.0.0", homepage: "h", repository: "s" });
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 10, package: "rails" });
+      const res = await handleResourceRead("rubygems://package/rails");
+      expect(res.contents[0].mimeType).toBe("application/json");
+    });
+
+    it("falls back to pkg name when meta.name is missing", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: undefined as unknown as string });
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 0, package: "x" });
+      const res = await handleResourceRead("pypi://package/fallback-name");
+      const data = JSON.parse(res.contents[0].text) as { name: string };
+      expect(data.name).toBe("fallback-name");
+    });
+
+    it("returns README for crates://package/{name}/readme", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "serde", readme: "# Serde" });
+      const res = await handleResourceRead("crates://package/serde/readme");
+      expect(res.contents[0].mimeType).toBe("text/markdown");
+      expect(res.contents[0].text).toBe("# Serde");
+    });
+
+    it("returns README for pypi as text/plain", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "requests", readme: "desc" });
+      const res = await handleResourceRead("pypi://package/requests/readme");
+      expect(res.contents[0].mimeType).toBe("text/plain");
+      expect(res.contents[0].text).toBe("desc");
+    });
+
+    it("returns README for rubygems as text/plain", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "rails", readme: "desc" });
+      const res = await handleResourceRead("rubygems://package/rails/readme");
+      expect(res.contents[0].mimeType).toBe("text/plain");
+      expect(res.contents[0].text).toBe("desc");
+    });
+
+    it("returns downloads for rubygems://package/{name}/downloads/{period}", async () => {
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 100, package: "rails" });
+      const res = await handleResourceRead("rubygems://package/rails/downloads/last-week");
+      expect(res.contents[0].mimeType).toBe("application/json");
+      const data = JSON.parse(res.contents[0].text) as { downloads: number };
+      expect(data.downloads).toBe(100);
+    });
+
+    it("defaults period to week on invalid period", async () => {
+      const spy = vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 0, package: "rails" });
+      await handleResourceRead("rubygems://package/rails/downloads/invalid");
+      expect(spy).toHaveBeenCalledWith("rubygems", "rails", "week");
+    });
+
+    it("throws on invalid package URI", async () => {
+      await expect(handleResourceRead("pypi://package/")).rejects.toThrow("Invalid pypi package URI");
+    });
+  });
+
+  describe("ecosystems additional branches", () => {
+    it("throws on invalid crates URI (empty name)", async () => {
+      await expect(handleResourceRead("crates://package/")).rejects.toThrow("Invalid crates package URI");
+    });
+
+    it("pypi readme falls back to README not available", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg" });
+      const res = await handleResourceRead("pypi://package/pkg/readme");
+      expect(res.contents[0].text).toBe("README not available");
+    });
+
+    it("throws on invalid pypi URI (empty name)", async () => {
+      await expect(handleResourceRead("pypi://package/")).rejects.toThrow("Invalid pypi package URI");
     });
   });
 });

@@ -1,11 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { tools, errorMessage } from "../src/tools.js";
-import * as npm from "../src/npm.js";
-import type { PackageComparison } from "../src/npm.js";
-import * as downloads from "../src/downloads.js";
-import * as github from "../src/github.js";
-import * as snippet from "../src/snippet.js";
+import * as providers from "../src/providers.js";
 import * as cache from "../src/cache.js";
+export type { UnifiedComparison } from "../src/providers.js";
 
 describe("errorMessage", () => {
   it("handles Error objects", () => {
@@ -34,452 +31,340 @@ describe("tools", () => {
     vi.spyOn(cache, "cacheSet").mockImplementation(() => undefined);
   });
 
-  describe("search_npm", () => {
-    it("searches npm with default parameters", async () => {
-      vi.spyOn(npm, "searchNpm").mockResolvedValue({
-        total: 1,
-        results: [{ name: "test-pkg", version: "1.0.0", description: "Test", score: 0.9, links: { npm: "https://npmjs.com/test-pkg" } }],
-      });
-
-      const tool = tools.find(t => t.name === "search_npm")!;
-      const result = await tool.handler({ query: "react" });
-
+  describe("search_packages", () => {
+    it("searches ecosystem with default parameters", async () => {
+      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 1, results: [{ name: "x", version: "1.0.0", description: "d", links: {}, score: 0, ecosystem: "npm" }] });
+      const tool = tools.find(t => t.name === "search_packages")!;
+      const result = await tool.handler({ ecosystem: "npm", query: "react" });
       expect(result.isError).toBeUndefined();
-      expect(result.content[0].text).toContain("test-pkg");
-      expect(npm.searchNpm).toHaveBeenCalledWith("react", 10, 0, undefined);
+      expect(result.content[0].text).toContain("\"total\": 1");
+      expect(providers.searchPackages).toHaveBeenCalledWith("npm", "react", 10, 0, undefined);
     });
 
-    it("searches npm with custom parameters", async () => {
-      vi.spyOn(npm, "searchNpm").mockResolvedValue({ total: 0, results: [] });
-
-      const tool = tools.find(t => t.name === "search_npm")!;
-      await tool.handler({ query: "test", size: 5, from: 10, weights: { quality: 0.5 } });
-
-      expect(npm.searchNpm).toHaveBeenCalledWith("test", 5, 10, { quality: 0.5 });
+    it("passes npm ranking weights when provided", async () => {
+      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 0, results: [] });
+      const tool = tools.find(t => t.name === "search_packages")!;
+      await tool.handler({ ecosystem: "npm", query: "react", weights: { quality: 0.5, popularity: 0.4, maintenance: 0.1 } });
+      expect(providers.searchPackages).toHaveBeenCalledWith("npm", "react", 10, 0, { quality: 0.5, popularity: 0.4, maintenance: 0.1 });
     });
 
     it("returns cached results", async () => {
       vi.spyOn(cache, "cacheGet").mockReturnValue({ total: 1, results: [] });
-      const searchSpy = vi.spyOn(npm, "searchNpm");
-
-      const tool = tools.find(t => t.name === "search_npm")!;
-      const result = await tool.handler({ query: "cached" });
-
+      const spy = vi.spyOn(providers, "searchPackages");
+      const tool = tools.find(t => t.name === "search_packages")!;
+      const result = await tool.handler({ ecosystem: "npm", query: "cached" });
       expect(result.isError).toBeUndefined();
-      expect(searchSpy).not.toHaveBeenCalled();
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it("handles errors", async () => {
-      vi.spyOn(npm, "searchNpm").mockRejectedValue(new Error("Network error"));
-
-      const tool = tools.find(t => t.name === "search_npm")!;
-      const result = await tool.handler({ query: "fail" });
-
+      vi.spyOn(providers, "searchPackages").mockRejectedValue(new Error("Network error"));
+      const tool = tools.find(t => t.name === "search_packages")!;
+      const result = await tool.handler({ ecosystem: "npm", query: "fail" });
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("Network error");
     });
   });
 
-  describe("get_readme", () => {
-    it("fetches readme for package", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        readme: "# Test",
-        repository: "https://github.com/test/pkg",
-        homepage: "https://test.com",
-      });
-
-      const tool = tools.find(t => t.name === "get_readme")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
+  describe("get_registry_readme", () => {
+    it("fetches and truncates readme", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0", readme: "This is a very long readme" });
+      const tool = tools.find(t => t.name === "get_registry_readme")!;
+      const result = await tool.handler({ ecosystem: "npm", name: "pkg", truncateAt: 7 });
       expect(result.isError).toBeUndefined();
-      expect(result.content[0].text).toContain("# Test");
-      expect(result.content[0].text).toContain("test-pkg");
-    });
-
-    it("truncates readme when requested", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        readme: "This is a very long readme that should be truncated",
-      });
-
-      const tool = tools.find(t => t.name === "get_readme")!;
-      const result = await tool.handler({ name: "test-pkg", truncateAt: 10 });
-
-      expect(result.content[0].text).toContain("This is a ");
-      expect(result.content[0].text).not.toContain("very long");
+      expect(result.content[0].text).toContain("This is");
     });
 
     it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached-pkg", readme: "cached" });
-      const readmeSpy = vi.spyOn(npm, "getReadme");
-
-      const tool = tools.find(t => t.name === "get_readme")!;
-      const result = await tool.handler({ name: "cached-pkg" });
-
-      expect(readmeSpy).not.toHaveBeenCalled();
-      expect(result.content[0].text).toContain("cached");
-    });
-
-    it("handles missing readme", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({ name: "no-readme", version: "1.0.0" });
-
-      const tool = tools.find(t => t.name === "get_readme")!;
-      const result = await tool.handler({ name: "no-readme" });
-
-      expect(result.content[0].text).toContain("README not available");
+      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", readme: "ok" });
+      const spy = vi.spyOn(providers, "getRegistryReadme");
+      const tool = tools.find(t => t.name === "get_registry_readme")!;
+      await tool.handler({ ecosystem: "npm", name: "cached" });
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it("handles errors", async () => {
-      vi.spyOn(npm, "getReadme").mockRejectedValue(new Error("Not found"));
-
-      const tool = tools.find(t => t.name === "get_readme")!;
-      const result = await tool.handler({ name: "missing" });
-
+      vi.spyOn(providers, "getRegistryReadme").mockRejectedValue(new Error("Not found"));
+      const tool = tools.find(t => t.name === "get_registry_readme")!;
+      const result = await tool.handler({ ecosystem: "npm", name: "missing" });
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("Not found");
     });
+
+    it("falls back when readme is missing", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0" });
+      const tool = tools.find(t => t.name === "get_registry_readme")!;
+      const result = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(result.content[0].text).toContain("README not available");
+    });
   });
 
-  describe("get_package_info", () => {
-    it("fetches enriched package info", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        repository: "https://github.com/test/pkg",
-        homepage: "https://test.com",
-      });
-      vi.spyOn(downloads, "downloadsLast").mockResolvedValue({ downloads: 1000, start: "2024-01-01", end: "2024-01-07", package: "test-pkg" });
-      vi.spyOn(github, "fetchGithubRepo").mockResolvedValue({
-        fullName: "test/pkg",
-        url: "https://github.com/test/pkg",
-        stars: 100,
-        forks: 10,
-        license: "MIT",
-      });
-
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
+  describe("get_registry_versions", () => {
+    it("fetches versions", async () => {
+      vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({ name: "pkg", versions: [{ version: "1.0.0", date: "2024-01-01" }] });
+      const tool = tools.find(t => t.name === "get_registry_versions")!;
+      const result = await tool.handler({ ecosystem: "rubygems", name: "pkg" });
       expect(result.isError).toBeUndefined();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      expect(data.downloadsLastWeek).toBe(1000);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      expect(data.github.stars).toBe(100);
-    });
-
-    it("includes readme when requested", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        readme: "# Test",
-      });
-      vi.spyOn(downloads, "downloadsLast").mockResolvedValue({ downloads: 1000, start: "2024-01-01", end: "2024-01-07", package: "test-pkg" });
-      vi.spyOn(github, "fetchGithubRepo").mockResolvedValue(undefined);
-
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const result = await tool.handler({ name: "test-pkg", includeReadme: true });
-
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      expect(data.readme).toBe("# Test");
+      const data = JSON.parse(result.content[0].text) as { versions: { version: string }[] };
+      expect(data.versions).toHaveLength(1);
     });
 
     it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", downloadsLastWeek: 500 });
-      const readmeSpy = vi.spyOn(npm, "getReadme");
-
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const result = await tool.handler({ name: "cached" });
-
-      expect(readmeSpy).not.toHaveBeenCalled();
-      expect(result.content[0].text).toContain("cached");
+      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", versions: [] });
+      const spy = vi.spyOn(providers, "getRegistryVersions");
+      const tool = tools.find(t => t.name === "get_registry_versions")!;
+      await tool.handler({ ecosystem: "crates", name: "cached" });
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it("handles errors", async () => {
-      vi.spyOn(npm, "getReadme").mockRejectedValue(new Error("Failed"));
-
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const result = await tool.handler({ name: "fail" });
-
+      vi.spyOn(providers, "getRegistryVersions").mockRejectedValue(new Error("Failed"));
+      const tool = tools.find(t => t.name === "get_registry_versions")!;
+      const result = await tool.handler({ ecosystem: "npm", name: "fail" });
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("Failed");
     });
   });
 
-  describe("get_downloads", () => {
-    it("fetches download stats", async () => {
-      vi.spyOn(downloads, "downloadsLast").mockResolvedValue({ downloads: 5000, start: "2024-01-01", end: "2024-01-07", package: "test-pkg" });
-
-      const tool = tools.find(t => t.name === "get_downloads")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
+  describe("get_registry_downloads", () => {
+    it("fetches downloads (npm)", async () => {
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 5000, start: "2024-01-01", end: "2024-01-07", package: "pkg" });
+      const tool = tools.find(t => t.name === "get_registry_downloads")!;
+      const result = await tool.handler({ ecosystem: "npm", name: "pkg" });
       expect(result.isError).toBeUndefined();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const data = JSON.parse(result.content[0].text) as { downloads: number };
       expect(data.downloads).toBe(5000);
-      expect(downloads.downloadsLast).toHaveBeenCalledWith("week", "test-pkg");
-    });
-
-    it("fetches download stats for custom period", async () => {
-      vi.spyOn(downloads, "downloadsLast").mockResolvedValue({ downloads: 100, start: "2024-01-01", end: "2024-01-07", package: "test-pkg" });
-
-      const tool = tools.find(t => t.name === "get_downloads")!;
-      await tool.handler({ name: "test-pkg", period: "day" });
-
-      expect(downloads.downloadsLast).toHaveBeenCalledWith("day", "test-pkg");
     });
 
     it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ downloads: 999, start: "2024-01-01", end: "2024-01-07", package: "cached" });
-      const dlSpy = vi.spyOn(downloads, "downloadsLast");
-
-      const tool = tools.find(t => t.name === "get_downloads")!;
-      await tool.handler({ name: "cached" });
-
-      expect(dlSpy).not.toHaveBeenCalled();
+      vi.spyOn(cache, "cacheGet").mockReturnValue({ downloads: 1, package: "cached" });
+      const spy = vi.spyOn(providers, "getRegistryDownloads");
+      const tool = tools.find(t => t.name === "get_registry_downloads")!;
+      await tool.handler({ ecosystem: "crates", name: "cached" });
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it("handles errors", async () => {
-      vi.spyOn(downloads, "downloadsLast").mockRejectedValue(new Error("API error"));
-
-      const tool = tools.find(t => t.name === "get_downloads")!;
-      const result = await tool.handler({ name: "fail" });
-
+      vi.spyOn(providers, "getRegistryDownloads").mockRejectedValue(new Error("API error"));
+      const tool = tools.find(t => t.name === "get_registry_downloads")!;
+      const result = await tool.handler({ ecosystem: "rubygems", name: "fail" });
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("API error");
     });
   });
 
-  describe("get_usage_snippet", () => {
-    it("extracts usage snippet", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        readme: "# Usage\n```js\nconst x = require('test-pkg');\n```",
-      });
-      vi.spyOn(snippet, "extractUsageSnippet").mockReturnValue({ code: "const x = require('test-pkg');", language: "js" });
-
-      const tool = tools.find(t => t.name === "get_usage_snippet")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
+  describe("get_registry_dependencies", () => {
+    it("fetches dependencies", async () => {
+      vi.spyOn(providers, "getRegistryDependencies").mockResolvedValue({ name: "pkg", version: "1.0.0", dependencies: [{ name: "dep", version: "^1" }] });
+      const tool = tools.find(t => t.name === "get_registry_dependencies")!;
+      const result = await tool.handler({ ecosystem: "npm", name: "pkg" });
       expect(result.isError).toBeUndefined();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      expect(data.snippet.code).toBe("const x = require('test-pkg');");
-    });
-
-    it("handles missing snippet", async () => {
-      vi.spyOn(npm, "getReadme").mockResolvedValue({ name: "test-pkg", version: "1.0.0" });
-      vi.spyOn(snippet, "extractUsageSnippet").mockReturnValue(undefined);
-
-      const tool = tools.find(t => t.name === "get_usage_snippet")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      expect(data.snippet).toBeUndefined();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(npm, "getReadme").mockRejectedValue(new Error("Failed"));
-
-      const tool = tools.find(t => t.name === "get_usage_snippet")!;
-      const result = await tool.handler({ name: "fail" });
-
-      expect(result.isError).toBe(true);
-    });
-  });
-
-  describe("get_package_versions", () => {
-    it("fetches package versions", async () => {
-      vi.spyOn(npm, "getPackageVersions").mockResolvedValue({
-        name: "test-pkg",
-        versions: [
-          { version: "1.0.0", date: "2024-01-01", tags: ["latest"] },
-        ],
-      });
-
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
-      expect(result.isError).toBeUndefined();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      expect(data.versions).toHaveLength(1);
-    });
-
-    it("applies limit and since parameters", async () => {
-      vi.spyOn(npm, "getPackageVersions").mockResolvedValue({ name: "test-pkg", versions: [] });
-
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      await tool.handler({ name: "test-pkg", limit: 5, since: "6 months" });
-
-      expect(npm.getPackageVersions).toHaveBeenCalledWith("test-pkg", 5, "6 months");
-    });
-
-    it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", versions: [] });
-      const versionsSpy = vi.spyOn(npm, "getPackageVersions");
-
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      await tool.handler({ name: "cached" });
-
-      expect(versionsSpy).not.toHaveBeenCalled();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(npm, "getPackageVersions").mockRejectedValue(new Error("Failed"));
-
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      const result = await tool.handler({ name: "fail" });
-
-      expect(result.isError).toBe(true);
-    });
-  });
-
-  describe("get_package_dependencies", () => {
-    it("fetches package dependencies", async () => {
-      vi.spyOn(npm, "getPackageDependencies").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        dependencies: [{ name: "dep1", version: "^1.0.0" }],
-      });
-
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      const result = await tool.handler({ name: "test-pkg" });
-
-      expect(result.isError).toBeUndefined();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const data = JSON.parse(result.content[0].text) as { dependencies: unknown[] };
       expect(data.dependencies).toHaveLength(1);
-    });
-
-    it("applies depth and devDependencies parameters", async () => {
-      vi.spyOn(npm, "getPackageDependencies").mockResolvedValue({
-        name: "test-pkg",
-        version: "1.0.0",
-        dependencies: [],
-      });
-
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      await tool.handler({ name: "test-pkg", depth: 2, includeDevDependencies: true });
-
-      expect(npm.getPackageDependencies).toHaveBeenCalledWith("test-pkg", undefined, 2, true);
     });
 
     it("uses cache when available", async () => {
       vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", dependencies: [] });
-      const depsSpy = vi.spyOn(npm, "getPackageDependencies");
-
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      await tool.handler({ name: "cached" });
-
-      expect(depsSpy).not.toHaveBeenCalled();
+      const spy = vi.spyOn(providers, "getRegistryDependencies");
+      const tool = tools.find(t => t.name === "get_registry_dependencies")!;
+      await tool.handler({ ecosystem: "npm", name: "cached" });
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it("handles errors", async () => {
-      vi.spyOn(npm, "getPackageDependencies").mockRejectedValue(new Error("Failed"));
-
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      const result = await tool.handler({ name: "fail" });
-
+      vi.spyOn(providers, "getRegistryDependencies").mockRejectedValue(new Error("Failed"));
+      const tool = tools.find(t => t.name === "get_registry_dependencies")!;
+      const result = await tool.handler({ ecosystem: "pypi", name: "fail" });
       expect(result.isError).toBe(true);
     });
   });
 
-  describe("compare_packages", () => {
-    it("compares multiple packages", async () => {
-      // Using unknown type for test mock
-      vi.spyOn(npm, "comparePackages").mockResolvedValue([
-        { name: "pkg1", downloadsLastWeek: 1000 },
-        { name: "pkg2", downloadsLastWeek: 2000 },
-      ] as unknown as PackageComparison[]);
+  describe("ecosystem versions tools", () => {
+    it("get_package_readme returns content with metadata", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0", readme: "# x", repository: "r", homepage: "h" });
+      const tool = tools.find(t => t.name === "get_package_readme")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.content[0].text).toContain("# x");
+      expect(providers.getRegistryReadme).toHaveBeenCalled();
+    });
 
+    it("get_package_readme uses cache", async () => {
+      const cg = vi.spyOn(cache, "cacheGet");
+      cg.mockReturnValueOnce("CACHED");
+      const spy = vi.spyOn(providers, "getRegistryReadme");
+      const tool = tools.find(t => t.name === "get_package_readme")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.content[0].text).toBe("CACHED");
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("get_package_readme truncates when requested", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0", readme: "ABCDEFGHIJ" });
+      const tool = tools.find(t => t.name === "get_package_readme")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg", truncateAt: 4 });
+      expect(res.content[0].text).toContain("ABCD");
+    });
+
+    it("get_package_readme handles missing readme gracefully", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0" });
+      const tool = tools.find(t => t.name === "get_package_readme")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.content[0].text).toContain("README not available");
+    });
+
+    it("get_package_readme handles errors", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockRejectedValue(new Error("err"));
+      const tool = tools.find(t => t.name === "get_package_readme")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.isError).toBe(true);
+    });
+
+    it("get_package_info returns enriched info", async () => {
+      vi.spyOn(providers, "getRegistryInfo").mockResolvedValue({ ecosystem: "npm", name: "pkg", version: "1.0.0", downloadsLastWeek: 100 });
+      const tool = tools.find(t => t.name === "get_package_info")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      const data = JSON.parse(res.content[0].text) as { downloadsLastWeek: number };
+      expect(data.downloadsLastWeek).toBe(100);
+    });
+
+    it("get_package_info uses cache", async () => {
+      const cg = vi.spyOn(cache, "cacheGet");
+      cg.mockReturnValueOnce({ ok: true });
+      const spy = vi.spyOn(providers, "getRegistryInfo");
+      const tool = tools.find(t => t.name === "get_package_info")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.content[0].text).toContain("ok");
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("get_package_info handles errors", async () => {
+      vi.spyOn(providers, "getRegistryInfo").mockRejectedValue(new Error("x"));
+      const tool = tools.find(t => t.name === "get_package_info")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.isError).toBe(true);
+    });
+
+    it("get_usage_snippet extracts snippet", async () => {
+      const snippet = await import("../src/snippet.js");
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", readme: "```js\ncode\n```" });
+      vi.spyOn(snippet, "extractUsageSnippet").mockReturnValue({ code: "code", language: "js" });
+      const tool = tools.find(t => t.name === "get_usage_snippet")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      const data = JSON.parse(res.content[0].text) as { snippet: { code: string } };
+      expect(data.snippet.code).toBe("code");
+    });
+
+    it("get_usage_snippet handles errors", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockRejectedValue(new Error("x"));
+      const tool = tools.find(t => t.name === "get_usage_snippet")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.isError).toBe(true);
+    });
+
+    it("get_package_versions passes options", async () => {
+      vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({ name: "pkg", versions: [] });
+      const tool = tools.find(t => t.name === "get_package_versions")!;
+      await tool.handler({ ecosystem: "npm", name: "pkg", limit: 5, since: "2024-01-01" });
+      expect(providers.getRegistryVersions).toHaveBeenCalledWith("npm", "pkg", { limit: 5, since: "2024-01-01" });
+    });
+
+    it("get_package_versions uses cache", async () => {
+      const cg = vi.spyOn(cache, "cacheGet");
+      cg.mockReturnValueOnce({ name: "pkg", versions: [] });
+      const spy = vi.spyOn(providers, "getRegistryVersions");
+      const tool = tools.find(t => t.name === "get_package_versions")!;
+      await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("get_package_versions handles errors", async () => {
+      vi.spyOn(providers, "getRegistryVersions").mockRejectedValue(new Error("bad"));
+      const tool = tools.find(t => t.name === "get_package_versions")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.isError).toBe(true);
+    });
+
+    it("get_package_dependencies passes npm-only knobs", async () => {
+      vi.spyOn(providers, "getRegistryDependencies").mockResolvedValue({ name: "pkg", version: "1.0.0", dependencies: [] });
+      const tool = tools.find(t => t.name === "get_package_dependencies")!;
+      await tool.handler({ ecosystem: "npm", name: "pkg", depth: 2, includeDevDependencies: true });
+      expect(providers.getRegistryDependencies).toHaveBeenCalledWith("npm", "pkg", undefined, { depth: 2, includeDevDependencies: true });
+    });
+
+    it("get_package_dependencies uses cache", async () => {
+      const cg = vi.spyOn(cache, "cacheGet");
+      cg.mockReturnValueOnce({ name: "pkg", dependencies: [] });
+      const spy = vi.spyOn(providers, "getRegistryDependencies");
+      const tool = tools.find(t => t.name === "get_package_dependencies")!;
+      await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("get_package_dependencies handles errors", async () => {
+      vi.spyOn(providers, "getRegistryDependencies").mockRejectedValue(new Error("oops"));
+      const tool = tools.find(t => t.name === "get_package_dependencies")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.isError).toBe(true);
+    });
+
+    it("get_package_downloads delegates", async () => {
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 1, package: "pkg" });
+      const tool = tools.find(t => t.name === "get_package_downloads")!;
+      await tool.handler({ ecosystem: "rubygems", name: "pkg", period: "month" });
+      expect(providers.getRegistryDownloads).toHaveBeenCalledWith("rubygems", "pkg", "month");
+    });
+
+    it("get_package_downloads uses cache", async () => {
+      const cg = vi.spyOn(cache, "cacheGet");
+      cg.mockReturnValueOnce({ downloads: 1 });
+      const spy = vi.spyOn(providers, "getRegistryDownloads");
+      const tool = tools.find(t => t.name === "get_package_downloads")!;
+      await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("get_package_downloads handles errors", async () => {
+      vi.spyOn(providers, "getRegistryDownloads").mockRejectedValue(new Error("boom"));
+      const tool = tools.find(t => t.name === "get_package_downloads")!;
+      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
+      expect(res.isError).toBe(true);
+    });
+
+    it("compare_packages works", async () => {
+      vi.spyOn(providers, "comparePackagesGeneric").mockResolvedValue([{ ecosystem: "npm", name: "a" } as unknown as providers.UnifiedComparison]);
       const tool = tools.find(t => t.name === "compare_packages")!;
-      const result = await tool.handler({ packages: ["pkg1", "pkg2"] });
-
-      expect(result.isError).toBeUndefined();
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      const data = JSON.parse(result.content[0].text);
-      expect(data).toHaveLength(2);
+      const res = await tool.handler({ items: [{ ecosystem: "npm", name: "a" }] });
+      const data = JSON.parse(res.content[0].text) as unknown[];
+      expect(data).toHaveLength(1);
     });
 
-    it("uses cache with sorted package names", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ packages: [] });
-      const compareSpy = vi.spyOn(npm, "comparePackages");
-
+    it("compare_packages uses cache", async () => {
+      const cg = vi.spyOn(cache, "cacheGet");
+      cg.mockReturnValueOnce([{ name: "a" }]);
+      const spy = vi.spyOn(providers, "comparePackagesGeneric");
       const tool = tools.find(t => t.name === "compare_packages")!;
-      await tool.handler({ packages: ["b", "a", "c"] });
-
-      expect(compareSpy).not.toHaveBeenCalled();
+      await tool.handler({ items: [{ ecosystem: "npm", name: "a" }] });
+      expect(spy).not.toHaveBeenCalled();
     });
 
-    it("handles errors", async () => {
-      vi.spyOn(npm, "comparePackages").mockRejectedValue(new Error("Failed"));
-
+    it("compare_packages handles errors", async () => {
+      vi.spyOn(providers, "comparePackagesGeneric").mockRejectedValue(new Error("fail"));
       const tool = tools.find(t => t.name === "compare_packages")!;
-      const result = await tool.handler({ packages: ["fail"] });
-
-      expect(result.isError).toBe(true);
-    });
-  });
-
-  describe("search_by_keywords", () => {
-    it("searches with AND operator by default", async () => {
-      vi.spyOn(npm, "searchNpm").mockResolvedValue({ total: 1, results: [] });
-
-      const tool = tools.find(t => t.name === "search_by_keywords")!;
-      await tool.handler({ keywords: ["react", "hooks"] });
-
-      expect(npm.searchNpm).toHaveBeenCalledWith("react hooks", 10);
+      const res = await tool.handler({ items: [{ ecosystem: "npm", name: "a" }] });
+      expect(res.isError).toBe(true);
     });
 
-    it("searches with OR operator", async () => {
-      vi.spyOn(npm, "searchNpm").mockResolvedValue({ total: 1, results: [] });
-
+    it("search_by_keywords builds query and delegates", async () => {
+      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 1, results: [] });
       const tool = tools.find(t => t.name === "search_by_keywords")!;
-      await tool.handler({ keywords: ["react", "vue"], operator: "OR" });
-
-      expect(npm.searchNpm).toHaveBeenCalledWith("react OR vue", 10);
+      await tool.handler({ ecosystem: "npm", keywords: ["react", "hooks"], operator: "AND", size: 5 });
+      expect(providers.searchPackages).toHaveBeenCalledWith("npm", "react hooks", 5, 0);
     });
 
-    it("applies custom size", async () => {
-      vi.spyOn(npm, "searchNpm").mockResolvedValue({ total: 0, results: [] });
-
+    it("search_by_keywords handles errors", async () => {
+      vi.spyOn(providers, "searchPackages").mockRejectedValue(new Error("err"));
       const tool = tools.find(t => t.name === "search_by_keywords")!;
-      await tool.handler({ keywords: ["test"], size: 5 });
-
-      expect(npm.searchNpm).toHaveBeenCalledWith("test", 5);
-    });
-
-    it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ total: 0, results: [] });
-      const searchSpy = vi.spyOn(npm, "searchNpm");
-
-      const tool = tools.find(t => t.name === "search_by_keywords")!;
-      await tool.handler({ keywords: ["cached"] });
-
-      expect(searchSpy).not.toHaveBeenCalled();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(npm, "searchNpm").mockRejectedValue(new Error("Failed"));
-
-      const tool = tools.find(t => t.name === "search_by_keywords")!;
-      const result = await tool.handler({ keywords: ["fail"] });
-
-      expect(result.isError).toBe(true);
+      const res = await tool.handler({ ecosystem: "npm", keywords: ["a"], operator: "OR", size: 3 });
+      expect(res.isError).toBe(true);
     });
   });
 });

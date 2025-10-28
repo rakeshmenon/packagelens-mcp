@@ -6,6 +6,8 @@ import { getReadme } from "./npm.js";
 import { downloadsLast } from "./downloads.js";
 import { fetchGithubRepo } from "./github.js";
 import { cacheGet, cacheSet, key } from "./cache.js";
+import { getRegistryReadme, getRegistryDownloads } from "./providers.js";
+import type { Ecosystem } from "./ecosystems.js";
 
 export type ResourceContent = {
   uri: string;
@@ -210,6 +212,44 @@ export async function handleResourceRead(uri: string): Promise<ResourceResponse>
           text: JSON.stringify(data, null, 2),
         }],
       };
+    }
+  }
+
+  // Handle other ecosystems: {eco}://package/{name}[...]
+  for (const eco of ["pypi", "rubygems", "crates"] as Ecosystem[]) {
+    const prefix = `${eco}://package/`;
+    if (uri.startsWith(prefix)) {
+      const path = uri.replace(prefix, "");
+      const parts = path.split("/");
+      const pkgName = decodeURIComponent(parts[0]); // split() always returns array with at least one element
+      if (!pkgName) throw new Error(`Invalid ${eco} package URI`);
+
+      if (parts.length === 1) {
+        const cacheKey = key(["packageInfo", eco, pkgName]);
+        let cached = cacheGet<string>(cacheKey);
+        if (!cached) {
+          const meta = await getRegistryReadme(eco, pkgName).catch(() => ({ name: pkgName, version: undefined, repository: undefined, homepage: undefined, readme: undefined }));
+          // best-effort downloads
+          const downloads = await getRegistryDownloads(eco, pkgName, "week").catch(() => ({ downloads: 0 }));
+          const info = { ecosystem: eco, name: meta.name ?? pkgName, version: meta.version, repository: meta.repository, homepage: meta.homepage, weeklyDownloads: downloads.downloads };
+          cached = JSON.stringify(info, null, 2);
+          cacheSet(cacheKey, cached, 300000);
+        }
+        return { contents: [{ uri, mimeType: "application/json", text: cached }] };
+      }
+
+      if (parts.length === 2 && parts[1] === "readme") {
+        const data = await getRegistryReadme(eco, pkgName);
+        return { contents: [{ uri, mimeType: eco === "crates" ? "text/markdown" : "text/plain", text: data.readme ?? "README not available" }] };
+      }
+
+      if (parts.length === 3 && parts[1] === "downloads") {
+        const period = parts[2] as "last-day" | "last-week" | "last-month";
+        const periodMap = { "last-day": "day", "last-week": "week", "last-month": "month" } as const;
+        const p = periodMap[period] ?? "week";
+        const data = await getRegistryDownloads(eco, pkgName, p);
+        return { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data, null, 2) }] };
+      }
     }
   }
 

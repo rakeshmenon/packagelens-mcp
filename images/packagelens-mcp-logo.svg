@@ -1,0 +1,168 @@
+<svg width="400" height="400" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Gradients for depth and dimension -->
+    <linearGradient id="primaryGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#667EEA;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#764BA2;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#F093FB;stop-opacity:1" />
+    </linearGradient>
+
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#4FACFE;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#00F2FE;stop-opacity:1" />
+    </linearGradient>
+
+    <linearGradient id="warmGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#FA709A;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#FEE140;stop-opacity:1" />
+    </linearGradient>
+
+    <radialGradient id="glowCenter" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#FFFFFF;stop-opacity:0.8" />
+      <stop offset="50%" style="stop-color:#4FACFE;stop-opacity:0.3" />
+      <stop offset="100%" style="stop-color:#667EEA;stop-opacity:0" />
+    </radialGradient>
+
+    <!-- Filters for modern effects -->
+    <filter id="softGlow">
+      <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="sharpGlow">
+      <feGaussianBlur stdDeviation="1.5" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background ambient glow -->
+  <circle cx="200" cy="200" r="140" fill="url(#glowCenter)" opacity="0.6"/>
+
+  <!-- Main geometric structure: 6 orbital rings representing 6 ecosystems -->
+  <g filter="url(#softGlow)">
+    <!-- Outer orbital system (packages flowing in) -->
+    <g opacity="0.7" stroke-width="2" fill="none">
+      <!-- Ring 1: npm (red) -->
+      <path d="M 200 80 A 120 120 0 0 1 303.923 130"
+            stroke="#CB3837" stroke-linecap="round" stroke-dasharray="8 4"/>
+
+      <!-- Ring 2: PyPI (blue) -->
+      <path d="M 303.923 130 A 120 120 0 0 1 303.923 270"
+            stroke="#3776AB" stroke-linecap="round" stroke-dasharray="8 4"/>
+
+      <!-- Ring 3: RubyGems (red) -->
+      <path d="M 303.923 270 A 120 120 0 0 1 200 320"
+            stroke="#CC342D" stroke-linecap="round" stroke-dasharray="8 4"/>
+
+      <!-- Ring 4: Crates.io (orange) -->
+      <path d="M 200 320 A 120 120 0 0 1 96.077 270"
+            stroke="#CE422B" stroke-linecap="round" stroke-dasharray="8 4"/>
+
+      <!-- Ring 5: Packagist (orange) -->
+      <path d="M 96.077 270 A 120 120 0 0 1 96.077 130"
+            stroke="#F28D1A" stroke-linecap="round" stroke-dasharray="8 4"/>
+
+      <!-- Ring 6: Hex (purple) -->
+      <path d="M 96.077 130 A 120 120 0 0 1 200 80"
+            stroke="#4E2A8E" stroke-linecap="round" stroke-dasharray="8 4"/>
+    </g>
+
+    <!-- Data nodes on orbital paths -->
+    <g>
+      <circle cx="200" cy="80" r="5" fill="#CB3837" opacity="0.8"/>
+      <circle cx="303.923" cy="130" r="5" fill="#3776AB" opacity="0.8"/>
+      <circle cx="303.923" cy="270" r="5" fill="#CC342D" opacity="0.8"/>
+      <circle cx="200" cy="320" r="5" fill="#CE422B" opacity="0.8"/>
+      <circle cx="96.077" cy="270" r="5" fill="#F28D1A" opacity="0.8"/>
+      <circle cx="96.077" cy="130" r="5" fill="#4E2A8E" opacity="0.8"/>
+    </g>
+  </g>
+
+  <!-- Middle convergence layer: abstract lens/prism shape -->
+  <g filter="url(#sharpGlow)">
+    <!-- Hexagonal prism representing data convergence -->
+    <g opacity="0.85">
+      <path d="M 200 130 L 260 160 L 260 240 L 200 270 L 140 240 L 140 160 Z"
+            fill="none" stroke="url(#primaryGrad)" stroke-width="3"/>
+      <path d="M 200 130 L 260 160 L 260 240 L 200 270 L 140 240 L 140 160 Z"
+            fill="url(#primaryGrad)" opacity="0.15"/>
+
+      <!-- Inner geometric pattern -->
+      <path d="M 200 145 L 245 170 L 245 230 L 200 255 L 155 230 L 155 170 Z"
+            fill="none" stroke="url(#accentGrad)" stroke-width="2" opacity="0.6"/>
+    </g>
+
+    <!-- Flowing data streams into center -->
+    <g stroke="url(#accentGrad)" stroke-width="1.5" fill="none" opacity="0.5">
+      <path d="M 200 80 Q 200 100 200 130" stroke-linecap="round"/>
+      <path d="M 303.923 130 Q 280 140 260 160" stroke-linecap="round"/>
+      <path d="M 303.923 270 Q 280 260 260 240" stroke-linecap="round"/>
+      <path d="M 200 320 Q 200 300 200 270" stroke-linecap="round"/>
+      <path d="M 96.077 270 Q 120 260 140 240" stroke-linecap="round"/>
+      <path d="M 96.077 130 Q 120 140 140 160" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <!-- Central processing core -->
+  <g filter="url(#sharpGlow)">
+    <!-- Core circle with gradient -->
+    <circle cx="200" cy="200" r="35" fill="url(#primaryGrad)"/>
+    <circle cx="200" cy="200" r="35" fill="url(#warmGrad)" opacity="0.4"/>
+
+    <!-- Inner layers showing depth -->
+    <circle cx="200" cy="200" r="28" fill="none" stroke="#FFFFFF" stroke-width="1.5" opacity="0.6"/>
+    <circle cx="200" cy="200" r="20" fill="none" stroke="url(#accentGrad)" stroke-width="2"/>
+
+    <!-- Central spark/insight point -->
+    <circle cx="200" cy="200" r="8" fill="#FFFFFF" opacity="0.9"/>
+    <circle cx="200" cy="200" r="4" fill="url(#accentGrad)"/>
+
+    <!-- Radiating energy lines -->
+    <g stroke="#FFFFFF" stroke-width="2" opacity="0.7" stroke-linecap="round">
+      <line x1="200" y1="192" x2="200" y2="180"/>
+      <line x1="208" y1="200" x2="220" y2="200"/>
+      <line x1="200" y1="208" x2="200" y2="220"/>
+      <line x1="192" y1="200" x2="180" y2="200"/>
+    </g>
+  </g>
+
+  <!-- Outward flow indicators (processed data) -->
+  <g opacity="0.4">
+    <g stroke="url(#warmGrad)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-dasharray="3 3">
+      <path d="M 200 165 Q 200 140 200 120"/>
+      <path d="M 225 175 Q 250 160 270 145"/>
+      <path d="M 235 200 Q 260 200 280 200"/>
+      <path d="M 225 225 Q 250 240 270 255"/>
+      <path d="M 200 235 Q 200 260 200 280"/>
+      <path d="M 175 225 Q 150 240 130 255"/>
+      <path d="M 165 200 Q 140 200 120 200"/>
+      <path d="M 175 175 Q 150 160 130 145"/>
+    </g>
+  </g>
+
+  <!-- Abstract corner elements for framing -->
+  <g stroke="url(#primaryGrad)" stroke-width="2.5" fill="none" opacity="0.3" stroke-linecap="round">
+    <path d="M 100 100 L 100 85 L 85 85"/>
+    <path d="M 300 100 L 300 85 L 315 85"/>
+    <path d="M 100 300 L 100 315 L 85 315"/>
+    <path d="M 300 300 L 300 315 L 315 315"/>
+  </g>
+
+  <!-- Subtle particle effects -->
+  <g opacity="0.6">
+    <circle cx="150" cy="110" r="2" fill="url(#accentGrad)"/>
+    <circle cx="250" cy="110" r="2" fill="url(#accentGrad)"/>
+    <circle cx="150" cy="290" r="2" fill="url(#accentGrad)"/>
+    <circle cx="250" cy="290" r="2" fill="url(#accentGrad)"/>
+    <circle cx="110" cy="150" r="2" fill="url(#warmGrad)"/>
+    <circle cx="290" cy="150" r="2" fill="url(#warmGrad)"/>
+    <circle cx="110" cy="250" r="2" fill="url(#warmGrad)"/>
+    <circle cx="290" cy="250" r="2" fill="url(#warmGrad)"/>
+  </g>
+</svg>

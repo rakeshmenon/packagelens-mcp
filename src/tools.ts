@@ -2,10 +2,9 @@
  * Tool definitions and handlers for PackageLens MCP server.
  * Each tool follows the pattern: validate input -> check cache -> execute -> cache result -> return.
  */
-import { searchNpm, getReadme, getPackageVersions, getPackageDependencies, comparePackages } from "./npm.js";
 import { cacheGet, cacheSet, key } from "./cache.js";
-import { downloadsLast } from "./downloads.js";
-import { fetchGithubRepo } from "./github.js";
+import { SupportedEcosystems, type Ecosystem } from "./ecosystems.js";
+import { searchPackages, getRegistryReadme, getRegistryVersions, getRegistryDependencies, getRegistryDownloads, getRegistryInfo, comparePackagesGeneric } from "./providers.js";
 import { extractUsageSnippet } from "./snippet.js";
 
 /** Normalize an unknown error into a human-readable message. */
@@ -34,13 +33,15 @@ export type ToolDefinition = {
 };
 
 export const tools: ToolDefinition[] = [
+  // Generic, multi-ecosystem tools
   {
-    name: "search_npm",
-    description: "Search the npm registry for packages.",
+    name: "search_packages",
+    description: "Search packages across ecosystems (npm, rubygems, crates, pypi).",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Search text, e.g. 'react debounce hook'" },
+        ecosystem: { type: "string", enum: SupportedEcosystems, description: "Package ecosystem (e.g., npm)" },
+        query: { type: "string", description: "Search text, e.g. 'react debounce'" },
         size: { type: "number", minimum: 1, maximum: 250, default: 10 },
         from: { type: "number", minimum: 0, default: 0 },
         weights: {
@@ -51,284 +52,358 @@ export const tools: ToolDefinition[] = [
             maintenance: { type: "number" },
           },
           additionalProperties: false,
+          description: "npm-only ranking weights (quality, popularity, maintenance)",
         },
       },
-      required: ["query"],
+      required: ["ecosystem", "query"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { query, size = 10, from = 0, weights } = args as {
-          query: string;
-          size?: number;
-          from?: number;
-          weights?: { quality?: number; popularity?: number; maintenance?: number };
-        };
-        const k = key(["search", query, size, from, weights ?? {}]);
+        const { ecosystem, query, size = 10, from = 0, weights } = args as { ecosystem: Ecosystem; query: string; size?: number; from?: number; weights?: { quality?: number; popularity?: number; maintenance?: number } };
+        const k = key(["search", ecosystem, query, size, from, weights ?? {}]);
         const cached = cacheGet<unknown>(k);
-        if (cached) {
-          return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-        }
-        const { total, results } = await searchNpm(query, size, from, weights);
-        const payload = { total, results };
-        cacheSet(k, payload);
-        return {
-          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
-        };
-      } catch (err: unknown) {
-        return { isError: true, content: [{ type: "text", text: `searchNpm error: ${errorMessage(err)}` }] };
+        if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
+        const data = await searchPackages(ecosystem, query, size, from, weights);
+        cacheSet(k, data);
+        return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `search_packages error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
-    name: "get_readme",
-    description: "Fetch README text for a given npm package (optionally a specific version).",
+    name: "get_package_readme",
+    description: "Get README/description for a package by ecosystem.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Package name, e.g. 'react'" },
-        version: { type: "string", description: "Optional version, e.g. '18.2.0'" },
-        truncateAt: { type: "number", description: "If set, truncate README to this many characters." },
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        version: { type: "string" },
+        truncateAt: { type: "number" },
       },
-      required: ["name"],
+      required: ["ecosystem", "name"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { name, version, truncateAt } = args as { name: string; version?: string; truncateAt?: number };
-        const k = key(["readme", name, version ?? "latest"]);
-        const cached = cacheGet<unknown>(k) as { name: string; version?: string; readme?: string; repository?: string; homepage?: string } | undefined;
-        const data = cached ?? (await getReadme(name, version));
-        if (!cached) cacheSet(k, data, 5 * 60_000);
+        const { ecosystem, name, version, truncateAt } = args as { ecosystem: Ecosystem; name: string; version?: string; truncateAt?: number };
+        const k = key(["pkg_readme", ecosystem, name, version ?? "latest", truncateAt ?? 0]);
+        const cached = cacheGet<string>(k);
+        if (cached) return { content: [{ type: "text", text: cached }] };
+        const data = await getRegistryReadme(ecosystem, name, version);
         const readme = typeof truncateAt === "number" && data.readme ? data.readme.slice(0, truncateAt) : data.readme;
-        const metadata = { name: data.name, version: data.version, repository: data.repository, homepage: data.homepage };
+        const metadata = { ecosystem, name: data.name, version: data.version, repository: data.repository, homepage: data.homepage };
         const output = `${JSON.stringify(metadata, null, 2)}\n\n--- README ---\n${readme ?? "README not available"}`;
-        return {
-          content: [{ type: "text", text: output }],
-        };
-      } catch (err: unknown) {
-        return { isError: true, content: [{ type: "text", text: `getReadme error: ${errorMessage(err)}` }] };
+        cacheSet(k, output, 5 * 60_000);
+        return { content: [{ type: "text", text: output }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_package_readme error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
     name: "get_package_info",
-    description:
-      "Get enriched package info: registry metadata, last-week downloads, and GitHub repo details when available.",
+    description: "Get enriched package info with weekly downloads and GitHub details (when available).",
     inputSchema: {
       type: "object",
       properties: {
+        ecosystem: { type: "string", enum: SupportedEcosystems },
         name: { type: "string" },
         version: { type: "string" },
         includeReadme: { type: "boolean", default: false },
       },
-      required: ["name"],
+      required: ["ecosystem", "name"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { name, version, includeReadme = false } = args as { name: string; version?: string; includeReadme?: boolean };
-        const k = key(["info", name, version ?? "latest", includeReadme]);
+        const { ecosystem, name, version, includeReadme = false } = args as { ecosystem: Ecosystem; name: string; version?: string; includeReadme?: boolean };
+        const k = key(["pkg_info", ecosystem, name, version ?? "latest", includeReadme]);
         const cached = cacheGet<unknown>(k);
         if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-
-        const pkg = await getReadme(name, version);
-        const downloads = await downloadsLast("week", name);
-        const gh = await fetchGithubRepo(pkg.repository);
-        const payload = {
-          name: pkg.name,
-          version: pkg.version,
-          repository: gh?.url ?? pkg.repository,
-          homepage: pkg.homepage,
-          github: gh,
-          downloadsLastWeek: downloads.downloads,
-          readme: includeReadme ? pkg.readme : undefined,
-        };
-        cacheSet(k, payload, 5 * 60_000);
-        return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
-      } catch (err: unknown) {
-        return { isError: true, content: [{ type: "text", text: `getPackageInfo error: ${errorMessage(err)}` }] };
-      }
-    },
-  },
-  {
-    name: "get_downloads",
-    description: "Get npm downloads for the last day/week/month.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        period: { type: "string", enum: ["day", "week", "month"], default: "week" },
-      },
-      required: ["name"],
-      additionalProperties: false,
-    },
-    handler: async (args: unknown): Promise<ToolResult> => {
-      try {
-        const { name, period = "week" } = args as { name: string; period?: "day" | "week" | "month" };
-        const k = key(["downloads", name, period]);
-        const cached = cacheGet<unknown>(k);
-        if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-        const data = await downloadsLast(period, name);
-        cacheSet(k, data, 10 * 60_000);
-        return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-      } catch (err: unknown) {
-        return { isError: true, content: [{ type: "text", text: `getDownloads error: ${errorMessage(err)}` }] };
+        const info = await getRegistryInfo(ecosystem, name, version, includeReadme);
+        cacheSet(k, info, 5 * 60_000);
+        return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_package_info error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
     name: "get_usage_snippet",
-    description: "Extract a likely usage snippet from a package's README.",
+    description: "Extract a likely usage snippet from a package's README across ecosystems.",
     inputSchema: {
       type: "object",
       properties: {
+        ecosystem: { type: "string", enum: SupportedEcosystems },
         name: { type: "string" },
         version: { type: "string" },
       },
-      required: ["name"],
+      required: ["ecosystem", "name"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { name, version } = args as { name: string; version?: string };
-        const data = await getReadme(name, version);
+        const { ecosystem, name, version } = args as { ecosystem: Ecosystem; name: string; version?: string };
+        const data = await getRegistryReadme(ecosystem, name, version);
         const snippet = extractUsageSnippet(data.readme);
-        const payload = { name: data.name, version: data.version, snippet };
+        const payload = { ecosystem, name: data.name, version: data.version, snippet };
         return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
-      } catch (err: unknown) {
-        return { isError: true, content: [{ type: "text", text: `getUsageSnippet error: ${errorMessage(err)}` }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_usage_snippet error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
     name: "get_package_versions",
-    description: "List all available versions of a package with publish dates and dist tags.",
+    description: "List versions for a package with optional since/limit filters across ecosystems.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Package name" },
-        limit: { type: "number", minimum: 1, description: "Maximum number of versions to return" },
-        since: { type: "string", description: "Filter versions published after this date (ISO date or relative like '6 months')" },
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        limit: { type: "number", minimum: 1 },
+        since: { type: "string" },
       },
-      required: ["name"],
+      required: ["ecosystem", "name"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { name, limit, since } = args as { name: string; limit?: number; since?: string };
-        const k = key(["versions", name, limit ?? 0, since ?? ""]);
+        const { ecosystem, name, limit, since } = args as { ecosystem: Ecosystem; name: string; limit?: number; since?: string };
+        const k = key(["reg_versions2", ecosystem, name, limit ?? 0, since ?? ""]);
         const cached = cacheGet<unknown>(k);
         if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-        const data = await getPackageVersions(name, limit, since);
+        const data = await getRegistryVersions(ecosystem, name, { limit, since });
         cacheSet(k, data, 5 * 60_000);
-        return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-      } catch (err: unknown) {
+        return { content: [{ type: "text", text: JSON.stringify({ ecosystem, ...data }, null, 2) }] };
+      } catch (err) {
         return { isError: true, content: [{ type: "text", text: `get_package_versions error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
     name: "get_package_dependencies",
-    description: "Get the dependency tree for a package.",
+    description: "Get dependencies for a package across ecosystems (depth/includeDev for npm only).",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Package name" },
-        version: { type: "string", description: "Package version (defaults to latest)" },
-        depth: { type: "number", minimum: 1, maximum: 3, default: 1, description: "Depth of dependency tree to fetch" },
-        includeDevDependencies: { type: "boolean", default: false, description: "Include devDependencies" },
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        version: { type: "string" },
+        depth: { type: "number", minimum: 1, maximum: 3, description: "npm only" },
+        includeDevDependencies: { type: "boolean", description: "npm only" },
       },
-      required: ["name"],
+      required: ["ecosystem", "name"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { name, version, depth = 1, includeDevDependencies = false } = args as {
-          name: string;
-          version?: string;
-          depth?: number;
-          includeDevDependencies?: boolean;
-        };
-        const k = key(["deps", name, version ?? "latest", depth, includeDevDependencies]);
+        const { ecosystem, name, version, depth, includeDevDependencies } = args as { ecosystem: Ecosystem; name: string; version?: string; depth?: number; includeDevDependencies?: boolean };
+        const k = key(["reg_deps2", ecosystem, name, version ?? "latest", depth ?? 0, includeDevDependencies ?? false]);
         const cached = cacheGet<unknown>(k);
         if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-        const data = await getPackageDependencies(name, version, depth, includeDevDependencies);
+        const data = await getRegistryDependencies(ecosystem, name, version, { depth, includeDevDependencies });
         cacheSet(k, data, 5 * 60_000);
-        return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-      } catch (err: unknown) {
+        return { content: [{ type: "text", text: JSON.stringify({ ecosystem, ...data }, null, 2) }] };
+      } catch (err) {
         return { isError: true, content: [{ type: "text", text: `get_package_dependencies error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
-    name: "compare_packages",
-    description: "Compare multiple npm packages side-by-side (downloads, stars, license, etc.).",
+    name: "get_package_downloads",
+    description: "Get downloads for a package across ecosystems (where available).",
     inputSchema: {
       type: "object",
       properties: {
-        packages: {
-          type: "array",
-          items: { type: "string" },
-          minItems: 1,
-          maxItems: 10,
-          description: "Array of package names to compare",
-        },
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        period: { type: "string", enum: ["day", "week", "month"], default: "week" },
       },
-      required: ["packages"],
+      required: ["ecosystem", "name"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { packages } = args as { packages: string[] };
-        const k = key(["compare", ...packages.sort()]);
+        const { ecosystem, name, period = "week" } = args as { ecosystem: Ecosystem; name: string; period?: "day" | "week" | "month" };
+        const k = key(["reg_downloads2", ecosystem, name, period]);
         const cached = cacheGet<unknown>(k);
         if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-        const data = await comparePackages(packages);
+        const data = await getRegistryDownloads(ecosystem, name, period);
+        cacheSet(k, data, 10 * 60_000);
+        return { content: [{ type: "text", text: JSON.stringify({ ecosystem, ...data }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_package_downloads error: ${errorMessage(err)}` }] };
+      }
+    },
+  },
+  {
+    name: "compare_packages",
+    description: "Compare multiple packages across ecosystems (downloads, stars, license, etc.).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: { type: "object", properties: { ecosystem: { type: "string", enum: SupportedEcosystems }, name: { type: "string" } }, required: ["ecosystem", "name"], additionalProperties: false },
+          minItems: 1,
+          maxItems: 10,
+          description: "Array of {ecosystem,name} to compare",
+        },
+      },
+      required: ["items"],
+      additionalProperties: false,
+    },
+    handler: async (args: unknown): Promise<ToolResult> => {
+      try {
+        const { items } = args as { items: { ecosystem: Ecosystem; name: string }[] };
+        const k = key(["compare2", ...items.map(i => `${i.ecosystem}:${i.name}`).sort()]);
+        const cached = cacheGet<unknown>(k);
+        if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
+        const data = await comparePackagesGeneric(items);
         cacheSet(k, data, 5 * 60_000);
         return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-      } catch (err: unknown) {
+      } catch (err) {
         return { isError: true, content: [{ type: "text", text: `compare_packages error: ${errorMessage(err)}` }] };
       }
     },
   },
   {
     name: "search_by_keywords",
-    description: "Search npm packages by specific keywords/tags.",
+    description: "Search packages by keywords with AND/OR operator across ecosystems.",
     inputSchema: {
       type: "object",
       properties: {
-        keywords: {
-          type: "array",
-          items: { type: "string" },
-          minItems: 1,
-          description: "Keywords to search for",
-        },
-        operator: {
-          type: "string",
-          enum: ["AND", "OR"],
-          default: "AND",
-          description: "Logical operator for combining keywords",
-        },
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        keywords: { type: "array", items: { type: "string" }, minItems: 1 },
+        operator: { type: "string", enum: ["AND", "OR"], default: "AND" },
         size: { type: "number", minimum: 1, maximum: 250, default: 10 },
       },
-      required: ["keywords"],
+      required: ["ecosystem", "keywords"],
       additionalProperties: false,
     },
     handler: async (args: unknown): Promise<ToolResult> => {
       try {
-        const { keywords, operator = "AND", size = 10 } = args as { keywords: string[]; operator?: "AND" | "OR"; size?: number };
-        // Construct search query
+        const { ecosystem, keywords, operator = "AND", size = 10 } = args as { ecosystem: Ecosystem; keywords: string[]; operator?: "AND" | "OR"; size?: number };
         const query = operator === "AND" ? keywords.join(" ") : keywords.join(" OR ");
-        const k = key(["search_keywords", query, size]);
+        const { total, results } = await searchPackages(ecosystem, query, size, 0);
+        const payload = { total, results };
+        return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `search_by_keywords error: ${errorMessage(err)}` }] };
+      }
+    },
+  },
+  {
+    name: "get_registry_readme",
+    description: "Get README/description for a package in a specific ecosystem.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        version: { type: "string" },
+        truncateAt: { type: "number" },
+      },
+      required: ["ecosystem", "name"],
+      additionalProperties: false,
+    },
+    handler: async (args: unknown): Promise<ToolResult> => {
+      try {
+        const { ecosystem, name, version, truncateAt } = args as { ecosystem: Ecosystem; name: string; version?: string; truncateAt?: number };
+        const k = key(["reg_readme", ecosystem, name, version ?? "latest"]);
+        const cached = cacheGet<unknown>(k) as { name: string; version?: string; readme?: string; repository?: string; homepage?: string } | undefined;
+        const data = cached ?? (await getRegistryReadme(ecosystem, name, version));
+        if (!cached) cacheSet(k, data, 5 * 60_000);
+        const readme = typeof truncateAt === "number" && data.readme ? data.readme.slice(0, truncateAt) : data.readme;
+        const metadata = { ecosystem, name: data.name, version: data.version, repository: data.repository, homepage: data.homepage };
+        const output = `${JSON.stringify(metadata, null, 2)}\n\n--- README ---\n${readme ?? "README not available"}`;
+        return { content: [{ type: "text", text: output }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_registry_readme error: ${errorMessage(err)}` }] };
+      }
+    },
+  },
+  {
+    name: "get_registry_versions",
+    description: "List versions for a package in a specific ecosystem.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+      },
+      required: ["ecosystem", "name"],
+      additionalProperties: false,
+    },
+    handler: async (args: unknown): Promise<ToolResult> => {
+      try {
+        const { ecosystem, name } = args as { ecosystem: Ecosystem; name: string };
+        const k = key(["reg_versions", ecosystem, name]);
         const cached = cacheGet<unknown>(k);
         if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
-        const { total, results } = await searchNpm(query, size);
-        const payload = { total, results };
-        cacheSet(k, payload);
-        return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
-      } catch (err: unknown) {
-        return { isError: true, content: [{ type: "text", text: `search_by_keywords error: ${errorMessage(err)}` }] };
+        const data = await getRegistryVersions(ecosystem, name);
+        cacheSet(k, data, 5 * 60_000);
+        return { content: [{ type: "text", text: JSON.stringify({ ecosystem, ...data }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_registry_versions error: ${errorMessage(err)}` }] };
+      }
+    },
+  },
+  {
+    name: "get_registry_dependencies",
+    description: "Get dependency info for a package in a specific ecosystem.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        version: { type: "string" },
+      },
+      required: ["ecosystem", "name"],
+      additionalProperties: false,
+    },
+    handler: async (args: unknown): Promise<ToolResult> => {
+      try {
+        const { ecosystem, name, version } = args as { ecosystem: Ecosystem; name: string; version?: string };
+        const k = key(["reg_deps", ecosystem, name, version ?? "latest"]);
+        const cached = cacheGet<unknown>(k);
+        if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
+        const data = await getRegistryDependencies(ecosystem, name, version);
+        cacheSet(k, data, 5 * 60_000);
+        return { content: [{ type: "text", text: JSON.stringify({ ecosystem, ...data }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_registry_dependencies error: ${errorMessage(err)}` }] };
+      }
+    },
+  },
+  {
+    name: "get_registry_downloads",
+    description: "Get downloads for a package in a specific ecosystem (where available).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ecosystem: { type: "string", enum: SupportedEcosystems },
+        name: { type: "string" },
+        period: { type: "string", enum: ["day", "week", "month"], default: "week" },
+      },
+      required: ["ecosystem", "name"],
+      additionalProperties: false,
+    },
+    handler: async (args: unknown): Promise<ToolResult> => {
+      try {
+        const { ecosystem, name, period = "week" } = args as { ecosystem: Ecosystem; name: string; period?: "day" | "week" | "month" };
+        const k = key(["reg_downloads", ecosystem, name, period]);
+        const cached = cacheGet<unknown>(k);
+        if (cached) return { content: [{ type: "text", text: JSON.stringify(cached, null, 2) }] };
+        const data = await getRegistryDownloads(ecosystem, name, period);
+        cacheSet(k, data, 10 * 60_000);
+        return { content: [{ type: "text", text: JSON.stringify({ ecosystem, ...data }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: `get_registry_downloads error: ${errorMessage(err)}` }] };
       }
     },
   },

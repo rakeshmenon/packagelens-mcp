@@ -6,3 +6,11 @@ $PNPM typecheck || exit 1
 
 # Run lint-staged on staged files (lint + related tests)
 $PNPM lint-staged
+
+# Generate badges from coverage data if coverage exists
+if [ -f "coverage/coverage-summary.json" ]; then
+  echo "Generating badges from coverage data..."
+  $PNPM generate-badges
+  # Stage the generated badges
+  git add images/badges/*.svg 2>/dev/null || true
+fi

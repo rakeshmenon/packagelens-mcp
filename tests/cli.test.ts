@@ -1,22 +1,15 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-
-// We'll mock dependencies used by the CLI per test case before importing the module
-
-const importRun = async () => (await import("../src/cli.js")).run;
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
+import { run } from "../src/cli.js";
+import * as providers from "../src/providers.js";
 
 let origArgv: string[];
-let exitSpy: unknown;
-let logSpy: ReturnType<typeof vi.spyOn>;
-let errSpy: ReturnType<typeof vi.spyOn>;
+let exitSpy: MockInstance;
+let logSpy: MockInstance;
+let errSpy: MockInstance;
 
 beforeEach(() => {
-  vi.resetModules();
   origArgv = process.argv.slice();
-  // Spy on process.exit; avoid strict typing of args/return (never) by using a SpyInstance
-  exitSpy = vi.spyOn(process, "exit").mockImplementation(((() => {
-    // swallow exits in tests without throwing
-    return undefined as never;
-  }) as unknown) as typeof process.exit);
+  exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined as never) as typeof process.exit);
   logSpy = vi.spyOn(console, "log").mockImplementation(() => { /* noop */ });
   errSpy = vi.spyOn(console, "error").mockImplementation(() => { /* noop */ });
 });
@@ -27,158 +20,265 @@ afterEach(() => {
 });
 
 describe("cli", () => {
-  it("search prints results JSON", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "search", "react", "debounce", "hook"], {
-      searchNpm: vi.fn().mockResolvedValue({ total: 1, results: [{ name: "a", version: "1.0.0", links: {}, score: 1 }] }),
-    });
+  it("shows help when no command", async () => {
+    await run(["node", "cli"]);
     expect(logSpy).toHaveBeenCalled();
     const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("PackageLens MCP demo CLI");
+    expect(out).toContain("Commands:");
+  });
+
+  it("shows help with --help flag", async () => {
+    await run(["node", "cli", "--help"]);
+    expect(logSpy).toHaveBeenCalled();
+    const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("PackageLens MCP demo CLI");
+  });
+
+  it("search requires ecosystem and query", async () => {
+    await run(["node", "cli", "search"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(errSpy).toHaveBeenCalled();
+  });
+
+  it("search prints results JSON with ecosystem", async () => {
+    vi.spyOn(providers, "searchPackages").mockResolvedValue({
+      total: 1,
+      results: [{ ecosystem: "npm", name: "react", version: "18.0.0", description: "test", links: {}, score: 1 }],
+    });
+    await run(["node", "cli", "search", "npm", "react"]);
+    expect(logSpy).toHaveBeenCalled();
+    const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("\"ecosystem\": \"npm\"");
     expect(out).toContain("\"total\": 1");
   });
 
-  it("readme prints header and repo/homepage", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "readme", "react"], {
-      getReadme: vi.fn().mockResolvedValue({ name: "react", version: "18.0.0", readme: "# React", repository: "https://github.com/fb/react", homepage: "https://react.dev" }),
-    });
-    const lines = logSpy.mock.calls.map((c) => String(c[0]));
-    expect(lines.join("\n")).toContain("# react@18.0.0");
-    expect(lines.join("\n")).toContain("Repository:");
-    expect(lines.join("\n")).toContain("Homepage:");
+  it("readme requires ecosystem and package name", async () => {
+    await run(["node", "cli", "readme"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it("readme prints placeholder when no readme and no links", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "readme", "react"], {
-      getReadme: vi.fn().mockResolvedValue({ name: "react" }),
+  it("readme prints formatted output", async () => {
+    vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({
+      name: "requests",
+      version: "2.28.0",
+      readme: "# Requests\nHTTP library",
+      repository: "https://github.com/psf/requests",
+      homepage: "https://requests.readthedocs.io",
     });
-    const lines = logSpy.mock.calls.map((c) => String(c[0]));
+    await run(["node", "cli", "readme", "pypi", "requests"]);
+    const lines = logSpy.mock.calls.map((c: unknown[]) => String(c[0]));
     const text = lines.join("\n");
-    expect(text).toContain("# react\n"); // covers header without @version branch
-    expect(text).toContain("README not available");
+    expect(text).toContain("# requests@2.28.0 (pypi)");
+    expect(text).toContain("Repository:");
+    expect(text).toContain("# Requests");
+  });
+
+  it("info requires ecosystem and package name", async () => {
+    await run(["node", "cli", "info"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   it("info prints enriched JSON", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "info", "pkg"], {
-      getReadme: vi.fn().mockResolvedValue({ name: "pkg", version: "1.0.0", repository: "https://github.com/u/r", homepage: undefined, readme: "" }),
-      downloadsLast: vi.fn().mockResolvedValue({ downloads: 123, start: "", end: "", package: "pkg" }),
-      fetchGithubRepo: vi.fn().mockResolvedValue({ url: "https://github.com/u/r", fullName: "u/r" }),
+    vi.spyOn(providers, "getRegistryInfo").mockResolvedValue({
+      ecosystem: "crates",
+      name: "serde",
+      version: "1.0.0",
+      repository: "https://github.com/serde-rs/serde",
+      downloadsLastWeek: 10000,
+      github: { url: "https://github.com/serde-rs/serde", fullName: "serde-rs/serde", stars: 5000, forks: 500, license: "MIT" },
     });
+    await run(["node", "cli", "info", "crates", "serde"]);
     const out = (logSpy.mock.calls[0]?.[0] as string) || "";
-    expect(out).toContain("downloadsLastWeek");
+    expect(out).toContain("\"downloadsLastWeek\"");
+    expect(out).toContain("\"github\"");
   });
 
-  it("downloads prints object JSON", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "downloads", "pkg", "day"], {
-      downloadsLast: vi.fn().mockResolvedValue({ downloads: 5, start: "", end: "", package: "pkg" }),
-    });
-    const out = (logSpy.mock.calls[0]?.[0] as string) || "";
-    expect(out).toContain("\"downloads\": 5");
+  it("downloads requires ecosystem and package name", async () => {
+    await run(["node", "cli", "downloads"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it("snippet prints snippet JSON", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "snippet", "p"], {
-      getReadme: vi.fn().mockResolvedValue({ name: "p", version: "1.0.0", readme: "## Usage\n```js\nconsole.log('x')\n```" }),
+  it("downloads prints JSON with ecosystem", async () => {
+    vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({
+      downloads: 1000,
+      package: "rails",
     });
+    await run(["node", "cli", "downloads", "rubygems", "rails", "week"]);
     const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("\"ecosystem\": \"rubygems\"");
+    expect(out).toContain("\"downloads\": 1000");
+  });
+
+  it("snippet requires ecosystem and package name", async () => {
+    await run(["node", "cli", "snippet"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("snippet extracts usage from README", async () => {
+    vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({
+      name: "axios",
+      version: "1.0.0",
+      readme: "# Usage\n```js\naxios.get('/user')\n```",
+    });
+    await run(["node", "cli", "snippet", "npm", "axios"]);
+    const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("\"ecosystem\": \"npm\"");
     expect(out).toContain("snippet");
   });
 
-  it("unknown command reports error and exits 1", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "nope"]);
-    expect(errSpy).toHaveBeenCalled();
+  it("versions requires ecosystem and package name", async () => {
+    await run(["node", "cli", "versions"]);
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it("prints help when no command provided", async () => {
-    const run = await importRun();
-    await run(["node", "cli"], {});
-    expect(logSpy).toHaveBeenCalled();
-  });
-
-  it("search uses default query and env QUERY", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "search"], {
-      searchNpm: vi.fn().mockResolvedValue({ total: 0, results: [] }),
+  it("versions lists package versions", async () => {
+    vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({
+      name: "typescript",
+      versions: [
+        { version: "5.0.0", date: "2023-03-01T00:00:00Z" },
+        { version: "4.9.0", date: "2022-11-01T00:00:00Z" },
+      ],
     });
-    expect(logSpy).toHaveBeenCalled();
-    logSpy.mockClear();
-    process.env.QUERY = "foo bar";
-    await run(["node", "cli", "search"], {
-      searchNpm: vi.fn().mockResolvedValue({ total: 0, results: [] }),
-    });
-    expect(logSpy).toHaveBeenCalled();
-    delete process.env.QUERY;
-  });
-
-  it("downloads falls back period when invalid", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "downloads", "p", "invalid"], {
-      downloadsLast: vi.fn().mockResolvedValue({ downloads: 0, start: "", end: "", package: "p" }),
-    });
-    expect(logSpy).toHaveBeenCalled();
-  });
-
-  it("readme missing name triggers error and exit", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "readme"], {
-      getReadme: vi.fn(),
-    });
-    expect(errSpy).toHaveBeenCalled();
-    expect(exitSpy).toHaveBeenCalledWith(1);
-  });
-
-  it("info falls back to meta.repository when github not found", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "info", "pkg"], {
-      getReadme: vi.fn().mockResolvedValue({ name: "pkg", version: "1.0.0", repository: "https://github.com/u/r", homepage: undefined, readme: "" }),
-      downloadsLast: vi.fn().mockResolvedValue({ downloads: 5, start: "", end: "", package: "pkg" }),
-      fetchGithubRepo: vi.fn().mockResolvedValue(undefined),
-    });
+    await run(["node", "cli", "versions", "npm", "typescript", "2"]);
     const out = (logSpy.mock.calls[0]?.[0] as string) || "";
-    expect(out).toContain("\"repository\": \"https://github.com/u/r\"");
+    expect(out).toContain("\"ecosystem\": \"npm\"");
+    expect(out).toContain("\"versions\"");
   });
 
-  it("downloads missing name triggers error and exit", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "downloads"], {
-      downloadsLast: vi.fn(),
+  it("dependencies requires ecosystem and package name", async () => {
+    await run(["node", "cli", "dependencies"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("dependencies lists package deps", async () => {
+    vi.spyOn(providers, "getRegistryDependencies").mockResolvedValue({
+      name: "express",
+      version: "4.18.0",
+      dependencies: [{ name: "body-parser", version: "^1.20.0" }],
     });
+    await run(["node", "cli", "dependencies", "npm", "express"]);
+    const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("\"ecosystem\": \"npm\"");
+    expect(out).toContain("\"dependencies\"");
+  });
+
+  it("compare requires at least one package", async () => {
+    await run(["node", "cli", "compare"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("compare compares packages across ecosystems", async () => {
+    vi.spyOn(providers, "comparePackagesGeneric").mockResolvedValue([
+      { ecosystem: "npm", name: "axios", version: "1.0.0", stars: 100 },
+      { ecosystem: "pypi", name: "requests", version: "2.28.0", stars: 200 },
+    ]);
+    await run(["node", "cli", "compare", "npm", "axios", "pypi", "requests"]);
+    const out = (logSpy.mock.calls[0]?.[0] as string) || "";
+    expect(out).toContain("axios");
+    expect(out).toContain("requests");
+  });
+
+  it("handles invalid ecosystem gracefully", async () => {
+    await run(["node", "cli", "search", "invalid", "query"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
     expect(errSpy).toHaveBeenCalled();
-    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it("snippet missing name triggers error and exit", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "snippet"], {
-      getReadme: vi.fn(),
-    });
+  it("handles unknown command gracefully", async () => {
+    await run(["node", "cli", "unknown"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
     expect(errSpy).toHaveBeenCalled();
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    const err = (errSpy.mock.calls[0]?.[0] as string) || "";
+    expect(err).toContain("Unknown command");
   });
 
-  it("info missing name triggers error and exit", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "info"], {
-      getReadme: vi.fn(),
-      downloadsLast: vi.fn(),
-      fetchGithubRepo: vi.fn(),
-    });
+  it("handles errors thrown by providers", async () => {
+    vi.spyOn(providers, "searchPackages").mockRejectedValue(new Error("API error"));
+    await run(["node", "cli", "search", "npm", "test"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
     expect(errSpy).toHaveBeenCalled();
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    const err = (errSpy.mock.calls[0]?.[0] as string) || "";
+    expect(err).toContain("API error");
   });
 
-  it("catch path handles non-Error thrown values", async () => {
-    const run = await importRun();
-    await run(["node", "cli", "search", "x"], {
-      searchNpm: vi.fn().mockRejectedValue("boom"),
-    });
-    expect(errSpy).toHaveBeenCalledWith("boom");
+  it("compare validates ecosystems", async () => {
+    await run(["node", "cli", "compare", "invalid-eco", "pkg"]);
     expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(errSpy).toHaveBeenCalled();
+    const err = (errSpy.mock.calls[0]?.[0] as string) || "";
+    expect(err).toContain("Invalid ecosystem");
+  });
+
+  it("compare handles odd number of arguments", async () => {
+    vi.spyOn(providers, "comparePackagesGeneric").mockResolvedValue([
+      { ecosystem: "npm", name: "axios", version: "1.0.0" },
+    ]);
+    await run(["node", "cli", "compare", "npm", "axios", "pypi"]);
+    // Should only process complete pairs (npm, axios) and ignore dangling "pypi"
+    expect(logSpy).toHaveBeenCalled();
+  });
+  it("search uses default query when none provided", async () => {
+    vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 0, results: [] });
+    await run(["node", "cli", "search", "npm"]);
+    expect(providers.searchPackages).toHaveBeenCalledWith("npm", "http client", 10);
+  });
+
+  it("downloads defaults to week period", async () => {
+    vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 100, package: "test" });
+    await run(["node", "cli", "downloads", "npm", "test"]);
+    expect(providers.getRegistryDownloads).toHaveBeenCalledWith("npm", "test", "week");
+  });
+
+  it("versions defaults to 20 limit", async () => {
+    vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({ name: "test", versions: [] });
+    await run(["node", "cli", "versions", "npm", "test"]);
+    expect(providers.getRegistryVersions).toHaveBeenCalledWith("npm", "test", { limit: 20 });
+  });
+
+  it("handles non-Error exception types", async () => {
+    vi.spyOn(providers, "searchPackages").mockRejectedValue("string error");
+    await run(["node", "cli", "search", "npm", "test"]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(errSpy).toHaveBeenCalled();
+    const err = (errSpy.mock.calls[0]?.[0] as string) || "";
+    expect(err).toBe("string error");
+  });
+  it("readme shows name without version when version is undefined", async () => {
+    vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({
+      name: "pkg",
+      readme: "content",
+    });
+    await run(["node", "cli", "readme", "npm", "pkg"]);
+    const lines = logSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(lines.join("\n")).toContain("# pkg (npm)");
+  });
+
+  it("readme shows README not available when undefined", async () => {
+    vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({
+      name: "pkg",
+    });
+    await run(["node", "cli", "readme", "npm", "pkg"]);
+    const lines = logSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(lines.join("\n")).toContain("README not available");
+  });
+
+  it("downloads handles invalid period gracefully", async () => {
+    vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 100, package: "test" });
+    await run(["node", "cli", "downloads", "npm", "test", "invalid"]);
+    // Should default to week when period is invalid
+    expect(providers.getRegistryDownloads).toHaveBeenCalledWith("npm", "test", "week");
+  });
+
+  it("downloads uses day period when specified", async () => {
+    vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 50, package: "test" });
+    await run(["node", "cli", "downloads", "npm", "test", "day"]);
+    expect(providers.getRegistryDownloads).toHaveBeenCalledWith("npm", "test", "day");
+  });
+
+  it("downloads uses month period when specified", async () => {
+    vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 3000, package: "test" });
+    await run(["node", "cli", "downloads", "npm", "test", "month"]);
+    expect(providers.getRegistryDownloads).toHaveBeenCalledWith("npm", "test", "month");
   });
 });

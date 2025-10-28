@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="images/npmlens-mcp-logo.svg" alt="PackageLens MCP Logo"
+  <img src="images/packagelens-mcp-logo.svg" alt="PackageLens MCP Logo"
        width="80" height="80">
   <h1>PackageLens MCP</h1>
 </div>
@@ -23,11 +23,8 @@
     src="https://img.shields.io/badge/Node-%3E%3D18.17-339933?logo=node.js&logoColor=white"
     alt="Node">
   <img src="https://img.shields.io/badge/MCP-Server-6E56CF" alt="MCP">
-  <img
-    src="https://img.shields.io/badge/tests-Vitest-729B1B?logo=vitest&logoColor=white"
-    alt="Tests">
-  <img src="https://img.shields.io/badge/coverage-100%25-brightgreen"
-       alt="Coverage">
+  <img src="./images/badges/tests.svg" alt="Tests">
+  <img src="./images/badges/coverage.svg" alt="Coverage">
   <img
     src="https://img.shields.io/badge/lint-ESLint-4B32C3?logo=eslint&logoColor=white"
     alt="Lint">
@@ -35,26 +32,45 @@
 </p>
 
 `packagelens-mcp` lets your coding agent (such as Claude, Cursor, Copilot,
-Gemini or Codex) search the npm registry and fetch package context
+Gemini or Codex) search package registries across multiple ecosystems
+(npm, PyPI, RubyGems, Crates.io, Packagist, Hex) and fetch package context
 (README, downloads, GitHub info, usage snippets). It acts as a
 Model‑Context‑Protocol (MCP) server, giving your AI assistant a
 structured way to discover libraries and integrate them quickly.
 
 ## [Changelog](https://github.com/rakeshmenon/packagelens-mcp/releases) | [Contributing](./CONTRIBUTING.md) | [Troubleshooting](./docs/advanced.md#troubleshooting) | [Tool reference](./docs/advanced.md#tool-schemas)
 
+## Supported Ecosystems
+
+PackageLens MCP supports 6 package ecosystems with varying feature availability:
+
+| Ecosystem | Search | README | Versions | Dependencies | Downloads |
+|-----------|--------|--------|----------|--------------|-----------|
+| **npm** | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **RubyGems** (Ruby) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Crates.io** (Rust) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Packagist** (PHP) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Hex** (Elixir) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **PyPI** (Python) | ✅ | ✅ | ✅ | ✅ | ❌* |
+
+\* *PyPI does not provide an official downloads API*
+
 ## Key features
 
-- Structured npm search with optional ranking weights.
-- Direct README fetch (optionally truncated).
-- Enriched package info (downloads + GitHub details).
-- Usage snippet extraction from README.
-- Stdio MCP transport, ready for MCP‑compatible clients.
+- Multi-ecosystem support: npm, PyPI, RubyGems, Crates.io, Packagist, Hex
+- Structured package search with optional ranking weights
+- Direct README fetch (optionally truncated)
+- Enriched package info (downloads + GitHub details)
+- Version listing and dependency analysis
+- Usage snippet extraction from README
+- Stdio MCP transport, ready for MCP‑compatible clients
 
 ## Disclaimers
 
-`packagelens-mcp` performs network requests to npm and GitHub when tools are
-used. Avoid sharing secrets in prompts; set `GITHUB_TOKEN` only if you
-want higher GitHub rate limits.
+`packagelens-mcp` performs network requests to package registries (npm, PyPI,
+RubyGems, Crates.io, Packagist, Hex) and GitHub when tools are used. Avoid sharing
+secrets in prompts; set `GITHUB_TOKEN` only if you want higher GitHub rate
+limits.
 
 ## Requirements
 
@@ -248,190 +264,171 @@ troubleshooting, or contributor setup?
 ## Tools
 
 Below are the tools exposed by PackageLens MCP. For full JSON schemas, see
-the [Tool reference](./docs/advanced.md#tool-schemas).
+  the [Tool reference](./docs/advanced.md#tool-schemas).
 
-### Core Search & Information
+### Cross-Ecosystem Tools
 
-- `search_npm`
-  - Search the npm registry with optional ranking weights.
-  - Args: `query` (string, required), `size` (1..250), `from` (offset),
-    `weights` (object with `quality`, `popularity`, `maintenance`).
-  - Returns: `{ total, results[] }` where each result includes `name`,
-    `version`, `description`, `links`, `score`, etc.
+These tools work across all 6 supported ecosystems:
 
-- `search_by_keywords`
-  - Search npm packages by specific keywords/tags with AND/OR operators.
-  - Args: `keywords` (array of strings, required), `operator` (`AND` |
-    `OR`, default `AND`), `size` (1..250).
-  - Returns: Same as `search_npm`.
-  - Example: Find packages with "react" AND "hooks" AND "typescript".
+- `search_packages`
+  - Search packages in a specific ecosystem.
+  - Args: `ecosystem` (`npm` | `pypi` | `rubygems` | `crates` | `packagist` | `hex`),
+    `query`, `size`, `from`.
+  - Supported ecosystems: **npm, PyPI, RubyGems, Crates.io, Packagist, Hex**
 
-- `get_readme`
-  - Fetch README markdown for a package (optionally by version).
-  - Args: `name` (string, required), `version` (string), `truncateAt`
-    (number).
-  - Returns: JSON metadata (`name`, `version`, `repository`, `homepage`)
-    and the README as text content.
+- `get_registry_readme`
+  - Get README/description for a package in an ecosystem.
+  - Args: `ecosystem`, `name`, `version?`, `truncateAt?`.
 
-- `get_package_info`
-  - Enriched package info combining registry metadata, npm downloads,
-    and GitHub details.
-  - Args: `name` (string, required), `version` (string), `includeReadme`
-    (boolean).
-  - Returns: `name`, `version`, `repository`, `homepage`, `github{
-    fullName, url, stars, forks, license }`, `downloadsLastWeek`, and
-    optional `readme`.
+- `get_registry_versions`
+  - List versions for a package in an ecosystem.
+  - Args: `ecosystem`, `name`.
 
-- `get_usage_snippet`
-  - Extract a likely usage snippet from a package README.
-  - Args: `name` (string, required), `version` (string).
-  - Returns: `{ snippet: { language, code, heading } }`.
+- `get_registry_dependencies`
+  - Get dependency info for a package in an ecosystem.
+  - Args: `ecosystem`, `name`, `version?`.
 
-### Version & Dependency Analysis
+- `get_registry_downloads`
+  - Get download stats where available.
+  - Args: `ecosystem`, `name`, `period?` (`day` | `week` | `month`).
+  - **Note**: Not available for PyPI (no official API).
+
+- `get_package_readme` (alias for `get_registry_readme`)
+  - Get README/description for a package.
+  - Args: `ecosystem`, `name`, `version?`, `truncateAt?`.
 
 - `get_package_versions`
-  - List all available versions of a package with publish dates and dist
-    tags.
-  - Args: `name` (string, required), `limit` (number), `since` (string -
-    ISO date or relative like "6 months").
-  - Returns: `{ name, versions[] }` where each version includes
-    `version`, `date`, `tags[]`.
+  - List all versions with publish dates.
+  - Args: `ecosystem`, `name`, `limit?`, `since?`.
   - Example: "Show me all React versions from the last year".
 
 - `get_package_dependencies`
-  - Get the dependency tree for a package.
-  - Args: `name` (string, required), `version` (string), `depth` (1-3,
-    default 1), `includeDevDependencies` (boolean).
-  - Returns: `{ name, version, dependencies[], devDependencies[] }` with
-    name and version range for each dependency.
-  - Example: "What dependencies does express have?".
+  - Get dependency tree.
+  - Args: `ecosystem`, `name`, `version?`, `depth?` (1-3), `includeDevDependencies?`.
 
-### Metrics & Comparison
+- `get_package_downloads` (alias for `get_registry_downloads`)
+  - Get download statistics.
+  - Args: `ecosystem`, `name`, `period?`.
 
-- `get_downloads`
-  - Fetch npm downloads for the last `day`/`week`/`month`.
-  - Args: `name` (string, required), `period` (`day` | `week` | `month`,
-    default `week`).
-  - Returns: `{ downloads, start, end, package }`.
+- `get_package_info`
+  - Enriched package info (metadata + downloads + GitHub).
+  - Args: `ecosystem`, `name`, `version?`, `includeReadme?`.
+
+- `get_usage_snippet`
+  - Extract usage examples from README.
+  - Args: `ecosystem`, `name`, `version?`.
 
 - `compare_packages`
-  - Compare multiple npm packages side-by-side.
-  - Args: `packages` (array of 1-10 package names, required).
-  - Returns: Array of comparison data with `name`, `version`,
-    `description`, `downloads`, `stars`, `forks`, `license`,
-    `repository`, `homepage`, and optional `error`.
-  - Fetches all packages in parallel for performance.
-  - Example: "Compare react-query, swr, and apollo-client".
+  - Compare multiple packages across ecosystems.
+  - Args: `items` (array of `{ecosystem, name}` objects, 1-10 items).
+  - Example: Compare axios (npm), requests (pypi), and httparty (rubygems).
+
+- `search_by_keywords`
+  - Search packages by keywords with AND/OR operators.
+  - Args: `ecosystem`, `keywords[]`, `operator?` (`AND`|`OR`), `size?`.
 
 ## Sample usage queries
 
-Below are example queries you can use with your AI assistant to test all
-9 PackageLens tools:
+Below are example queries you can use with your AI assistant:
 
-### search_npm
+### Cross-ecosystem search
 
 ```text
-Search npm for react testing libraries
+Search for React testing libraries in npm
 ```
 
 ```text
-Find packages related to "typescript validation" and show me the top 5 results
-```
-
-### get_readme
-
-```text
-Show me the README for express
+Find Python packages related to "http client" in PyPI
 ```
 
 ```text
-Get the README for react version 18.0.0
+Search for Elixir web frameworks in Hex
 ```
 
-### get_package_info
+### Package information
 
 ```text
-Get detailed information about the lodash package
-```
-
-```text
-Tell me about the vite package including GitHub stats and download numbers
-```
-
-### get_downloads
-
-```text
-How many downloads does react have in the last week?
+Show me the README for express in npm
 ```
 
 ```text
-Show me download statistics for next for the last month
-```
-
-### get_usage_snippet
-
-```text
-Show me a usage example for axios
+Get detailed information about the requests package in PyPI including downloads
 ```
 
 ```text
-How do I use the commander package? Give me a code snippet.
+Tell me about the phoenix package in Hex with GitHub stats
 ```
 
-### get_package_versions
+### Downloads and statistics
 
 ```text
-List all versions of React from the last year
-```
-
-```text
-Show me the version history of TypeScript since 6 months ago
-```
-
-### get_package_dependencies
-
-```text
-What dependencies does express have?
+How many downloads does tokio (Rust) have in the last week?
 ```
 
 ```text
-Show me the dependency tree for next with depth 2
+Show me download statistics for symfony/console (PHP) for the last month
 ```
 
-### compare_packages
+### Usage examples
 
 ```text
-Compare react, vue, and angular
-```
-
-```text
-Compare the packages axios, fetch, and node-fetch and help me decide which to use
-```
-
-### search_by_keywords
-
-```text
-Find packages with keywords "react" AND "hooks" AND "typescript"
+Show me a usage example for axios (npm)
 ```
 
 ```text
-Search for packages with keywords "cli" OR "terminal"
+Show me usage examples for the httparty gem (Ruby)
 ```
 
-### Combined queries
-
-You can also ask your AI assistant to use multiple tools together:
+### Versions and dependencies
 
 ```text
-Compare react-query, swr, and apollo-client, then show me usage examples for the most popular one
-```
-
-```text
-Search for typescript validation libraries, then show me the README and dependencies for the top result
+List all versions of React (npm) from the last year
 ```
 
 ```text
-Find the package "zod", show me its download stats, version history, and a usage example
+Show me the version history of rails (RubyGems) since 6 months ago
+```
+
+```text
+What dependencies does phoenix (Hex) have?
+```
+
+```text
+Show me the dependency tree for symfony/console (Packagist) with depth 2
+```
+
+### Package comparison
+
+```text
+Compare axios (npm), requests (PyPI), and httparty (RubyGems)
+```
+
+```text
+Compare React, Vue, and Angular and help me decide which to use
+```
+
+### Keyword search
+
+```text
+Find npm packages with keywords "react" AND "hooks" AND "typescript"
+```
+
+```text
+Search for Rust crates with keywords "async" OR "tokio"
+```
+
+### Combined multi-ecosystem queries
+
+```text
+Compare the top HTTP client in each ecosystem (npm, PyPI, Ruby, Rust)
+```
+
+```text
+Search for web frameworks in Hex, then show me dependencies for the top result
+```
+
+```text
+Find the serde package in crates.io, show me its download stats, version history, and a usage example
 ```
 
 ## License & Contributing

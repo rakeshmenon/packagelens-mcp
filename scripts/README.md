@@ -1,13 +1,55 @@
-# Integration Test Scripts
+# Scripts
 
-This directory contains integration test scripts for PackageLens MCP.
+This directory contains utility scripts for PackageLens MCP.
+
+## generate-badges.ts
+
+Generates SVG badges from test coverage results. Badges are automatically
+generated during the pre-commit hook if coverage data exists.
+
+### Usage
+
+```bash
+# Generate badges after running coverage
+pnpm coverage
+
+# Or generate badges manually
+pnpm generate-badges
+```
+
+### Generated Badges
+
+The script creates the following badges in `images/badges/`:
+
+- `coverage.svg` - Overall coverage percentage (average of all metrics)
+- `coverage-lines.svg` - Line coverage percentage
+- `coverage-statements.svg` - Statement coverage percentage
+- `coverage-functions.svg` - Function coverage percentage
+- `coverage-branches.svg` - Branch coverage percentage
+- `tests.svg` - Test count and pass/fail status
+
+### Badge Colors
+
+- **Bright Green (#4c1)** - 100% coverage
+- **Green (#97ca00)** - 90-99% coverage
+- **Yellow (#dfb317)** - 80-89% coverage
+- **Orange (#fe7d37)** - 70-79% coverage
+- **Red (#e05d44)** - <70% coverage
+
+### Integration
+
+- Automatically runs after `pnpm coverage`
+- Runs in pre-commit hook if coverage data exists
+- Generated badges are auto-staged for commit
+
+---
 
 ## test-tools.ts
 
 Comprehensive integration test that verifies all 9 MCP tools work correctly
 with real npm registry queries.
 
-### Usage
+### Running Integration Tests
 
 ```bash
 pnpm test:integration

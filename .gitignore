@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+!images/badges/
 .DS_Store
 .env
 *.log

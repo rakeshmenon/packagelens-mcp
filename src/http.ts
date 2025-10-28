@@ -22,7 +22,7 @@ export type FetchOptions = {
 export async function httpGet(url: string, opts: FetchOptions = {}): Promise<Response> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const headers: Record<string, string> = {
-    "user-agent": `packagelens-mcp/0.1.0 (+https://www.npmjs.com/)`,
+    "user-agent": `packagelens-mcp/0.1.10 (+https://github.com/rakeshmenon/packagelens-mcp; mailto:packagelens@example.com)`,
     ...opts.headers,
   };
   const retries = Math.max(0, opts.retries ?? 1);

@@ -14,6 +14,8 @@
   "files": [
     "dist",
     "bin",
+    "images/badges",
+    "images/packagelens-mcp-logo.svg",
     "README.md",
     "LICENSE"
   ],
@@ -50,7 +52,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:integration": "tsx scripts/test-tools.ts",
-    "coverage": "vitest run --coverage",
+    "coverage": "vitest run --coverage && tsx scripts/generate-badges.ts",
+    "generate-badges": "tsx scripts/generate-badges.ts",
     "demo:search": "tsx src/cli.ts search",
     "demo:readme": "tsx src/cli.ts readme",
     "demo:info": "tsx src/cli.ts info",
