@@ -1,6 +1,6 @@
 {
   "name": "packagelens-mcp",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "PackageLens MCP: a server exposing tools to search package registries (npm today) and fetch READMEs.",
   "license": "MIT",
   "type": "module",
