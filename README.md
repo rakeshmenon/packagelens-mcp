@@ -34,11 +34,13 @@
 `packagelens-mcp` lets your coding agent (such as Claude, Cursor, Copilot,
 Gemini or Codex) search package registries across multiple ecosystems
 (npm, PyPI, RubyGems, Crates.io, Packagist, Hex) and fetch package context
-(README, downloads, GitHub info, usage snippets). It acts as a
-Model‑Context‑Protocol (MCP) server, giving your AI assistant a
-structured way to discover libraries and integrate them quickly.
+(README, downloads, GitHub info, usage snippets). It features **smart
+ecosystem auto-detection**, so your AI can find packages without needing
+to specify which ecosystem to search. It acts as a Model‑Context‑Protocol
+(MCP) server, giving your AI assistant a structured way to discover
+libraries and integrate them quickly.
 
-## [Changelog](https://github.com/rakeshmenon/packagelens-mcp/releases) | [Contributing](./CONTRIBUTING.md) | [Troubleshooting](./docs/advanced.md#troubleshooting) | [Tool reference](./docs/advanced.md#tool-schemas)
+## [Changelog](https://github.com/rakeshmenon/packagelens-mcp/releases) | [Contributing](./CONTRIBUTING.md) | [Example Queries](./docs/example-queries.md) | [Troubleshooting](./docs/advanced.md#troubleshooting) | [Tool reference](./docs/advanced.md#tool-schemas)
 
 ## Supported Ecosystems
 
@@ -57,13 +59,16 @@ PackageLens MCP supports 6 package ecosystems with varying feature availability:
 
 ## Key features
 
-- Multi-ecosystem support: npm, PyPI, RubyGems, Crates.io, Packagist, Hex
-- Structured package search with optional ranking weights
-- Direct README fetch (optionally truncated)
-- Enriched package info (downloads + GitHub details)
-- Version listing and dependency analysis
-- Usage snippet extraction from README
-- Stdio MCP transport, ready for MCP‑compatible clients
+- 🌟 **Smart ecosystem auto-detection** - Ask "Find HTTP clients"
+  without specifying npm, PyPI, etc.
+- 🔍 Multi-ecosystem support: npm, PyPI, RubyGems, Crates.io,
+  Packagist, Hex
+- 📦 Structured package search with optional ranking weights
+- 📄 Direct README fetch (optionally truncated)
+- 📊 Enriched package info (downloads + GitHub details)
+- 🔖 Version listing and dependency analysis
+- 💡 Usage snippet extraction from README
+- 🔌 Stdio MCP transport, ready for MCP‑compatible clients
 
 ## Disclaimers
 
@@ -222,33 +227,49 @@ config provided above.
 
 ### Your first prompt
 
-Enter one of the following prompts in your MCP client to check if everything works:
+Enter one of these **smart queries** (no ecosystem needed!) to check if
+everything works:
 
-**Basic search and info:**
+**Smart search (auto-detects ecosystems):**
 
 ```text
-Find 5 React debounce hook libraries, include weekly downloads, and
-fetch the README for the top result.
+Find HTTP client libraries
+```
+
+```text
+Find async runtime packages for Rust
+```
+
+**Smart package info (auto-detects ecosystem):**
+
+```text
+Tell me about react
+```
+
+```text
+Get info for django including README
+```
+
+**Smart usage examples:**
+
+```text
+Show me how to use axios
 ```
 
 **Compare packages:**
 
 ```text
-Compare react-query, swr, and apollo-client. Show me their weekly
-downloads, GitHub stars, and licenses.
+Compare react-query, swr, and apollo-client
 ```
 
-**Version history:**
+**Advanced: Ecosystem-specific queries** (when you need control):
 
 ```text
-Show me all TypeScript versions released in the last 6 months with
-their publish dates.
+Search npm for React debounce hooks, show weekly downloads
 ```
 
-**Dependencies:**
-
 ```text
-What are the dependencies of express? Include dev dependencies.
+What are the dependencies of express in npm? Include dev dependencies.
 ```
 
 ---
@@ -263,173 +284,283 @@ troubleshooting, or contributor setup?
 
 ## Tools
 
-Below are the tools exposed by PackageLens MCP. For full JSON schemas, see
-  the [Tool reference](./docs/advanced.md#tool-schemas).
+PackageLens MCP provides **8 tools** with automatic ecosystem detection.
+For full JSON schemas, see the
+[Tool reference](./docs/advanced.md#tool-schemas).
 
-### Cross-Ecosystem Tools
+### 🌟 Primary Tool: `smart_search`
 
-These tools work across all 6 supported ecosystems:
+**The main tool you'll use for finding packages.** It automatically detects
+which package ecosystem to search based on your project or query.
 
-- `search_packages`
-  - Search packages in a specific ecosystem.
-  - Args: `ecosystem` (`npm` | `pypi` | `rubygems` | `crates` | `packagist` | `hex`),
-    `query`, `size`, `from`.
-  - Supported ecosystems: **npm, PyPI, RubyGems, Crates.io, Packagist, Hex**
+**Detection Strategy:**
 
-- `get_registry_readme`
-  - Get README/description for a package in an ecosystem.
-  - Args: `ecosystem`, `name`, `version?`, `truncateAt?`.
+1. **Query keywords** - Detects language mentions (Python, Rust, JavaScript, etc.)
+2. **Codebase analysis** - Checks current directory for package files
+   (package.json → npm, Cargo.toml → Crates.io, etc.)
+3. **User clarification** - If still unclear, asks for specification
 
-- `get_registry_versions`
-  - List versions for a package in an ecosystem.
-  - Args: `ecosystem`, `name`.
+**Args:** `query`, `ecosystem?`, `packageName?`, `size?`
 
-- `get_registry_dependencies`
-  - Get dependency info for a package in an ecosystem.
-  - Args: `ecosystem`, `name`, `version?`.
+**Important:** Once an ecosystem is detected, the response includes a directive
+to use `ecosystem="..."` parameter in ALL follow-up searches to maintain
+consistency. Do NOT search other ecosystems unless explicitly requested.
 
-- `get_registry_downloads`
-  - Get download stats where available.
-  - Args: `ecosystem`, `name`, `period?` (`day` | `week` | `month`).
-  - **Note**: Not available for PyPI (no official API).
+**Examples:**
 
-- `get_package_readme` (alias for `get_registry_readme`)
-  - Get README/description for a package.
-  - Args: `ecosystem`, `name`, `version?`, `truncateAt?`.
+```javascript
+// In a TypeScript project with package.json
+{ query: "HTTP clients" }
+// → Auto-detects npm, searches npm only
 
-- `get_package_versions`
-  - List all versions with publish dates.
-  - Args: `ecosystem`, `name`, `limit?`, `since?`.
-  - Example: "Show me all React versions from the last year".
+// Follow-up query (maintaining consistency)
+{ query: "async libraries", ecosystem: "npm" }
+// → Continues searching npm
 
-- `get_package_dependencies`
-  - Get dependency tree.
-  - Args: `ecosystem`, `name`, `version?`, `depth?` (1-3), `includeDevDependencies?`.
+// Explicit ecosystem
+{ query: "web frameworks", ecosystem: "pypi" }
+// → Searches PyPI regardless of project type
 
-- `get_package_downloads` (alias for `get_registry_downloads`)
-  - Get download statistics.
-  - Args: `ecosystem`, `name`, `period?`.
+// With language context
+{ query: "Find Rust async runtime libraries" }
+// → Detects "Rust", searches Crates.io
+```
 
-- `get_package_info`
-  - Enriched package info (metadata + downloads + GitHub).
-  - Args: `ecosystem`, `name`, `version?`, `includeReadme?`.
+### Other Smart Tools
 
-- `get_usage_snippet`
-  - Extract usage examples from README.
-  - Args: `ecosystem`, `name`, `version?`.
+All smart tools support an optional `ecosystem` parameter for explicit
+specification.
 
-- `compare_packages`
-  - Compare multiple packages across ecosystems.
-  - Args: `items` (array of `{ecosystem, name}` objects, 1-10 items).
-  - Example: Compare axios (npm), requests (pypi), and httparty (rubygems).
+**Package Information:**
 
-- `search_by_keywords`
-  - Search packages by keywords with AND/OR operators.
-  - Args: `ecosystem`, `keywords[]`, `operator?` (`AND`|`OR`), `size?`.
+- `smart_package_info` - Get detailed package info
+  - Args: `packageName`, `ecosystem?`, `context?`, `includeReadme?`
+  - Example: "Tell me about react" → detects npm
+
+- `smart_get_readme` - Fetch package README
+  - Args: `packageName`, `ecosystem?`, `context?`, `version?`, `truncateAt?`
+  - Example: "Get README for django" → detects PyPI
+
+- `smart_get_usage_snippet` - Extract code examples from README
+  - Args: `packageName`, `ecosystem?`, `context?`, `version?`
+  - Example: "Show me how to use axios" → detects npm
+
+**Versions & Dependencies:**
+
+- `smart_get_versions` - List package versions
+  - Args: `packageName`, `context?`, `limit?`, `since?`
+  - Example: "Show versions of tokio" → detects Crates.io
+
+- `smart_get_dependencies` - Get package dependencies
+  - Args: `packageName`, `context?`, `version?`
+  - Example: "What does express depend on?" → detects npm
+
+**Downloads:**
+
+- `smart_get_downloads` - Get download statistics
+  - Args: `packageName`, `context?`, `period?`
+  - Example: "How many downloads does flask have?" → detects PyPI
+
+**Comparison:**
+
+- `compare_packages` - Compare packages across ecosystems
+  - Args: `items[]` with `{ecosystem, name}` objects
+  - Example: Compare axios (npm), requests (PyPI), httparty (RubyGems)
 
 ## Sample usage queries
 
-Below are example queries you can use with your AI assistant:
+PackageLens MCP supports two query styles: **smart queries** (automatic
+detection) and **specific queries** (explicit ecosystem). Once an ecosystem
+is detected, use the same ecosystem for follow-up queries to maintain
+consistency.
 
-### Cross-ecosystem search
+### 🌟 Smart Queries (Automatic Detection)
+
+**Initial search with language context:**
 
 ```text
-Search for React testing libraries in npm
+Find Python HTTP client libraries
+→ Detects PyPI from "Python" keyword
+→ Response: "Use ecosystem='pypi' for follow-up searches"
 ```
 
 ```text
-Find Python packages related to "http client" in PyPI
+Search for Rust async libraries
+→ Detects Crates.io from "Rust" keyword
+→ Response: "Use ecosystem='crates' for follow-up searches"
+```
+
+**Initial search in project directory:**
+
+```text
+Find HTTP client libraries
+→ In TypeScript project with package.json
+→ Detects npm from codebase
+→ Response: "Use ecosystem='npm' for follow-up searches"
 ```
 
 ```text
-Search for Elixir web frameworks in Hex
+Search for async runtime packages
+→ In Rust project with Cargo.toml
+→ Detects Crates.io from codebase
+→ Response: "Use ecosystem='crates' for follow-up searches"
 ```
 
-### Package information
+**Follow-up searches (maintaining consistency):**
 
 ```text
-Show me the README for express in npm
-```
+Initial: "Find Python web frameworks"
+→ Detects PyPI, finds django, flask, fastapi
 
-```text
-Get detailed information about the requests package in PyPI including downloads
-```
-
-```text
-Tell me about the phoenix package in Hex with GitHub stats
-```
-
-### Downloads and statistics
-
-```text
-How many downloads does tokio (Rust) have in the last week?
+Follow-up: "Show me more async frameworks" (with ecosystem='pypi')
+→ Continues searching PyPI only
+→ Finds aiohttp, starlette, tornado
 ```
 
 ```text
-Show me download statistics for symfony/console (PHP) for the last month
+Initial: "Search for JavaScript testing libraries"
+→ Detects npm, finds jest, mocha, vitest
+
+Follow-up: "Find assertion libraries" (with ecosystem='npm')
+→ Continues searching npm only
+→ Finds chai, expect, should
 ```
 
-### Usage examples
+**Package info with auto-detection:**
 
 ```text
-Show me a usage example for axios (npm)
-```
-
-```text
-Show me usage examples for the httparty gem (Ruby)
-```
-
-### Versions and dependencies
-
-```text
-List all versions of React (npm) from the last year
+Tell me about react
+→ Detects npm from well-known package name
 ```
 
 ```text
-Show me the version history of rails (RubyGems) since 6 months ago
+Get info for django including README
+→ Detects PyPI from well-known package name
 ```
 
 ```text
-What dependencies does phoenix (Hex) have?
+Show me details for tokio
+→ Detects Crates.io from well-known package name
+```
+
+**Usage examples:**
+
+```text
+Show me how to use axios
+→ Detects npm, extracts usage snippet from README
 ```
 
 ```text
-Show me the dependency tree for symfony/console (Packagist) with depth 2
+Get usage example for requests
+→ Detects PyPI, extracts usage snippet from README
 ```
 
-### Package comparison
+**Versions and dependencies:**
 
 ```text
-Compare axios (npm), requests (PyPI), and httparty (RubyGems)
-```
-
-```text
-Compare React, Vue, and Angular and help me decide which to use
-```
-
-### Keyword search
-
-```text
-Find npm packages with keywords "react" AND "hooks" AND "typescript"
+What versions of react are available?
+→ Detects npm, lists recent versions
 ```
 
 ```text
-Search for Rust crates with keywords "async" OR "tokio"
+What does express depend on?
+→ Detects npm, shows dependency tree
 ```
 
-### Combined multi-ecosystem queries
+**Downloads:**
 
 ```text
-Compare the top HTTP client in each ecosystem (npm, PyPI, Ruby, Rust)
-```
-
-```text
-Search for web frameworks in Hex, then show me dependencies for the top result
+How many downloads does django have?
+→ Detects PyPI (note: PyPI doesn't provide download stats)
 ```
 
 ```text
-Find the serde package in crates.io, show me its download stats, version history, and a usage example
+Show me weekly downloads for lodash
+→ Detects npm, shows weekly download count
 ```
+
+**Cross-ecosystem comparison (explicit intent):**
+
+```text
+Compare axios from npm with requests from PyPI
+→ Compares HTTP clients across ecosystems
+```
+
+```text
+Compare react, vue, and angular
+→ All detected as npm packages, compares within npm
+```
+
+### 🎯 Specific Queries (Explicit Ecosystem)
+
+Use these when you need precise control or want to override auto-detection:
+
+**Explicit ecosystem search:**
+
+```text
+Search npm for React debounce hooks
+→ Uses npm regardless of project type
+```
+
+```text
+Search crates for tokio alternatives
+→ Uses Crates.io regardless of project type
+```
+
+**Maintaining consistency with explicit parameter:**
+
+```text
+Initial: "Find web frameworks" (in TypeScript project)
+→ Detects npm
+
+Follow-up: Search for "validation libraries" with ecosystem="npm"
+→ Continues in npm (recommended approach)
+```
+
+**Switching ecosystems (when needed):**
+
+```text
+Initial: "Find Python web frameworks"
+→ Detects PyPI, finds django, flask
+
+Explicit switch: "Now search npm for web frameworks"
+→ Explicitly switches to npm ecosystem
+```
+
+**Specific package queries:**
+
+```text
+Get info for @types/node from npm
+→ Scoped package, explicitly npm
+```
+
+```text
+Show README for symfony/console from packagist
+→ Vendor/package format, explicitly Packagist
+```
+
+**Advanced dependency queries:**
+
+```text
+What are the dependencies of express in npm? Include dev dependencies.
+→ Explicit npm query with dev dependencies
+```
+
+```text
+Show me versions of tokio from crates published in last 6 months
+→ Explicit crates query with time filter
+```
+
+### 💡 Best Practices
+
+1. **First query**: Use language context ("Python", "Rust") or let
+   codebase detection work
+2. **Follow-up queries**: Use the `ecosystem` parameter from the first
+   response
+3. **Comparisons**: Only compare across ecosystems when explicitly
+   comparing alternatives
+4. **Specific packages**: Well-known package names auto-detect reliably
+   (react → npm, django → PyPI)
 
 ## License & Contributing
 

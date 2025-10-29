@@ -64,81 +64,104 @@ pnpm demo:snippet -- react
 
 ## Tool Schemas
 
-### Core Search & Information
+PackageLens MCP provides **8 tools** with automatic ecosystem detection.
+All tools use smart detection to automatically determine the package
+ecosystem from context. When ecosystem cannot be determined, tools ask
+for user clarification.
 
-#### search_npm
+### Smart Search
 
-- input: `{ query: string, size?: number (1..250), from?: number,
-  weights?: { quality?: number, popularity?: number, maintenance?:
-  number } }`
-- output: `{ total: number, results: Array<{ name, version,
-  description?, date?, links, maintainers?, publisher?, keywords?,
-  score }> }`
+#### smart_search
 
-#### search_by_keywords
+- input: `{ query: string, packageName?: string, size?: number (1-250)
+  }`
+- output: `{ searchedEcosystems: string[], results: Array<{ ecosystem,
+  name, version, description?, downloads?, repository?, homepage?,
+  stars?, forks?, license? }> }`
+- auto-detection: Uses context keywords (Python, Rust, JavaScript) and
+  package name patterns
+- if no context: asks user to specify language/ecosystem
+- example: `{ query: "Find Python HTTP clients", size: 10 }`
+- example: `{ query: "http clients" }` → asks for clarification
 
-- input: `{ keywords: string[], operator?: 'AND'|'OR' (default 'AND'),
-  size?: number (1..250) }`
-- output: Same as `search_npm`
-- example: `{ keywords: ["react", "hooks", "typescript"], operator:
-  "AND", size: 10 }`
+### Package Information
 
-#### get_readme
+#### smart_package_info
 
-- input: `{ name: string, version?: string, truncateAt?: number }`
-- output: two contents
-  - json content: `{ name, version?, repository?, homepage? }`
-  - text content: README markdown (possibly truncated)
-
-#### get_package_info
-
-- input: `{ name: string, version?: string, includeReadme?: boolean }`
-- output: `{ name, version?, repository?, homepage?, github?: {
-  fullName, url, stars?, forks?, license? }, downloadsLastWeek: number,
+- input: `{ packageName: string, context?: string, includeReadme?:
+  boolean }`
+- output: `{ ecosystem, name, version?, repository?, homepage?, github?:
+  { fullName, url, stars?, forks?, license? }, downloads?: number,
   readme?: string }`
+- auto-detects ecosystem from package name and context
+- example: `{ packageName: "react" }` → detects npm
+- example: `{ packageName: "django", context: "Python web framework" }`
+  → detects pypi
 
-#### get_usage_snippet
+#### smart_get_readme
 
-- input: `{ name: string, version?: string }`
-- output: `{ name, version?, snippet?: { language?, code, heading? } }`
+- input: `{ packageName: string, context?: string, version?: string,
+  truncateAt?: number }`
+- output: two contents
+  - json content: `{ ecosystem, name, version?, repository?, homepage? }`
+  - text content: README markdown (possibly truncated)
+- auto-detects ecosystem from package name and context
+- example: `{ packageName: "django" }` → detects pypi
+
+#### smart_get_usage_snippet
+
+- input: `{ packageName: string, context?: string, version?: string }`
+- output: `{ ecosystem, name, version?, snippet?: { language?, code,
+  heading? } }`
+- auto-detects ecosystem from package name and context
+- example: `{ packageName: "axios" }` → detects npm
 
 ### Version & Dependency Analysis
 
-#### get_package_versions
+#### smart_get_versions
 
-- input: `{ name: string, limit?: number, since?: string }`
-- output: `{ name: string, versions: Array<{ version: string, date:
+- input: `{ packageName: string, context?: string, limit?: number,
+  since?: string }`
+- output: `{ ecosystem, name, versions: Array<{ version: string, date:
   string, tags?: string[] }> }`
 - since formats: ISO date (`"2024-01-01T00:00:00.000Z"`) or relative
   (`"6 months"`, `"1 year"`, `"30 days"`)
-- example: `{ name: "react", limit: 10, since: "6 months" }`
+- auto-detects ecosystem from package name and context
+- example: `{ packageName: "tokio", limit: 10, since: "6 months" }` →
+  detects crates
 
-#### get_package_dependencies
+#### smart_get_dependencies
 
-- input: `{ name: string, version?: string, depth?: number (1-3,
-  default 1), includeDevDependencies?: boolean }`
-- output: `{ name: string, version: string, dependencies: Array<{ name:
+- input: `{ packageName: string, context?: string, version?: string }`
+- output: `{ ecosystem, name, version, dependencies: Array<{ name:
   string, version: string }>, devDependencies?: Array<{ name: string,
   version: string }> }`
-- example: `{ name: "express", depth: 1, includeDevDependencies: true
-  }`
+- auto-detects ecosystem from package name and context
+- example: `{ packageName: "express" }` → detects npm
 
-### Metrics & Comparison
+### Download Statistics
 
-#### get_downloads
+#### smart_get_downloads
 
-- input: `{ name: string, period?: 'day'|'week'|'month' }`
-- output: npm downloads point payload
+- input: `{ packageName: string, context?: string, period?:
+  'day'|'week'|'month' }`
+- output: `{ ecosystem, name, period, downloads?: number }`
+- auto-detects ecosystem from package name and context
+- note: Availability varies by ecosystem (PyPI has no official API)
+- example: `{ packageName: "react", period: "week" }` → detects npm
+
+### Comparison
 
 #### compare_packages
 
-- input: `{ packages: string[] (1-10 packages) }`
-- output: `Array<{ name: string, version?: string, description?: string,
-  downloads?: number, stars?: number, forks?: number, license?: string,
-  repository?: string, homepage?: string, error?: string }>`
-- example: `{ packages: ["react", "vue", "svelte"] }`
-- note: Fetches all packages in parallel; errors are returned per-package
-  in the `error` field
+- input: `{ items: Array<{ ecosystem: string, name: string }> (1-10
+  items) }`
+- output: `Array<{ ecosystem, name, version?, description?, downloads?,
+  stars?, forks?, license?, repository?, homepage?, error?: string }>`
+- fetches all packages in parallel; errors returned per-package in
+  `error` field
+- example: `{ items: [{ ecosystem: "npm", name: "react" }, { ecosystem:
+  "pypi", name: "django" }] }`
 
 ## Example MCP Messages (stdio)
 
@@ -166,7 +189,7 @@ pnpm demo:snippet -- react
 }
 ```
 
-### Call search
+### Call smart_search
 
 ```json
 {
@@ -174,13 +197,13 @@ pnpm demo:snippet -- react
   "id": 3,
   "method": "tools/call",
   "params": {
-    "name": "search_npm",
-    "arguments": { "query": "react debounce hook", "size": 10 }
+    "name": "smart_search",
+    "arguments": { "query": "Find JavaScript debounce hooks", "size": 10 }
   }
 }
 ```
 
-### Call get_readme
+### Call smart_get_readme
 
 ```json
 {
@@ -188,13 +211,13 @@ pnpm demo:snippet -- react
   "id": 4,
   "method": "tools/call",
   "params": {
-    "name": "get_readme",
-    "arguments": { "name": "react" }
+    "name": "smart_get_readme",
+    "arguments": { "packageName": "react" }
   }
 }
 ```
 
-### Call get_package_info
+### Call smart_package_info
 
 ```json
 {
@@ -202,13 +225,13 @@ pnpm demo:snippet -- react
   "id": 5,
   "method": "tools/call",
   "params": {
-    "name": "get_package_info",
-    "arguments": { "name": "react" }
+    "name": "smart_package_info",
+    "arguments": { "packageName": "react", "includeReadme": false }
   }
 }
 ```
 
-### Call get_package_versions
+### Call smart_get_versions
 
 ```json
 {
@@ -216,9 +239,9 @@ pnpm demo:snippet -- react
   "id": 6,
   "method": "tools/call",
   "params": {
-    "name": "get_package_versions",
+    "name": "smart_get_versions",
     "arguments": {
-      "name": "react",
+      "packageName": "react",
       "limit": 10,
       "since": "6 months"
     }
@@ -226,7 +249,7 @@ pnpm demo:snippet -- react
 }
 ```
 
-### Call get_package_dependencies
+### Call smart_get_dependencies
 
 ```json
 {
@@ -234,12 +257,22 @@ pnpm demo:snippet -- react
   "id": 7,
   "method": "tools/call",
   "params": {
-    "name": "get_package_dependencies",
-    "arguments": {
-      "name": "express",
-      "depth": 1,
-      "includeDevDependencies": true
-    }
+    "name": "smart_get_dependencies",
+    "arguments": { "packageName": "express" }
+  }
+}
+```
+
+### Call smart_get_downloads
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "tools/call",
+  "params": {
+    "name": "smart_get_downloads",
+    "arguments": { "packageName": "react", "period": "week" }
   }
 }
 ```
@@ -249,28 +282,16 @@ pnpm demo:snippet -- react
 ```json
 {
   "jsonrpc": "2.0",
-  "id": 8,
-  "method": "tools/call",
-  "params": {
-    "name": "compare_packages",
-    "arguments": { "packages": ["react", "vue", "svelte"] }
-  }
-}
-```
-
-### Call search_by_keywords
-
-```json
-{
-  "jsonrpc": "2.0",
   "id": 9,
   "method": "tools/call",
   "params": {
-    "name": "search_by_keywords",
+    "name": "compare_packages",
     "arguments": {
-      "keywords": ["react", "hooks", "typescript"],
-      "operator": "AND",
-      "size": 10
+      "items": [
+        { "ecosystem": "npm", "name": "react" },
+        { "ecosystem": "npm", "name": "vue" },
+        { "ecosystem": "npm", "name": "svelte" }
+      ]
     }
   }
 }
@@ -301,7 +322,9 @@ pnpm demo:snippet -- react
 - In-memory caching with TTL reduces request volume; adjust
   `CACHE_TTL_MS`/`CACHE_MAX` via env.
 - GitHub API usage is optional; set `GITHUB_TOKEN` to raise rate limits.
-- Only communicates with npm and GitHub APIs, no arbitrary URL fetching.
+- Only communicates with trusted package registries (npm, PyPI,
+  RubyGems, Crates.io, Packagist, Hex) and GitHub API, no arbitrary URL
+  fetching.
 
 ## Roadmap
 

@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { tools, errorMessage } from "../src/tools.js";
 import * as providers from "../src/providers.js";
 import * as cache from "../src/cache.js";
-export type { UnifiedComparison } from "../src/providers.js";
 
 describe("errorMessage", () => {
   it("handles Error objects", () => {
@@ -31,340 +30,190 @@ describe("tools", () => {
     vi.spyOn(cache, "cacheSet").mockImplementation(() => undefined);
   });
 
-  describe("search_packages", () => {
-    it("searches ecosystem with default parameters", async () => {
-      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 1, results: [{ name: "x", version: "1.0.0", description: "d", links: {}, score: 0, ecosystem: "npm" }] });
-      const tool = tools.find(t => t.name === "search_packages")!;
-      const result = await tool.handler({ ecosystem: "npm", query: "react" });
+  it("exports 8 tools total", () => {
+    expect(tools.length).toBe(8);
+  });
+
+  it("includes all smart tools", () => {
+    const toolNames = tools.map(t => t.name);
+    expect(toolNames).toContain("smart_search");
+    expect(toolNames).toContain("smart_package_info");
+    expect(toolNames).toContain("smart_get_readme");
+    expect(toolNames).toContain("smart_get_usage_snippet");
+    expect(toolNames).toContain("smart_get_versions");
+    expect(toolNames).toContain("smart_get_dependencies");
+    expect(toolNames).toContain("smart_get_downloads");
+    expect(toolNames).toContain("compare_packages");
+  });
+
+  describe("smart_search", () => {
+    it("searches detected ecosystems when context is provided", async () => {
+      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 1, results: [{ name: "axios", version: "1.0.0", description: "http", links: {}, score: 0, ecosystem: "npm" }] });
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "javascript http client" });
       expect(result.isError).toBeUndefined();
-      expect(result.content[0].text).toContain("\"total\": 1");
-      expect(providers.searchPackages).toHaveBeenCalledWith("npm", "react", 10, 0, undefined);
+      expect(result.content[0].text).toContain("searchedEcosystems");
     });
 
-    it("passes npm ranking weights when provided", async () => {
-      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 0, results: [] });
-      const tool = tools.find(t => t.name === "search_packages")!;
-      await tool.handler({ ecosystem: "npm", query: "react", weights: { quality: 0.5, popularity: 0.4, maintenance: 0.1 } });
-      expect(providers.searchPackages).toHaveBeenCalledWith("npm", "react", 10, 0, { quality: 0.5, popularity: 0.4, maintenance: 0.1 });
-    });
-
-    it("returns cached results", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ total: 1, results: [] });
-      const spy = vi.spyOn(providers, "searchPackages");
-      const tool = tools.find(t => t.name === "search_packages")!;
-      const result = await tool.handler({ ecosystem: "npm", query: "cached" });
+    it("detects ecosystem from codebase when query has no ecosystem keywords", async () => {
+      // When running tests in the packagelens-mcp directory (which has package.json),
+      // it should auto-detect npm from the codebase
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "http client" });
       expect(result.isError).toBeUndefined();
-      expect(spy).not.toHaveBeenCalled();
+      const text = String(result.content[0].text);
+      const data = JSON.parse(text) as { searchedEcosystems?: string[] };
+      // Should have searched at least one ecosystem (detected from codebase)
+      expect(data.searchedEcosystems).toBeDefined();
+      expect(data.searchedEcosystems?.length).toBeGreaterThan(0);
     });
 
-    it("handles errors", async () => {
+    it("returns _meta with ecosystem detection information", async () => {
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "http client" });
+      expect(result.isError).toBeUndefined();
+      // Should have _meta field with detection information
+      expect(result._meta).toBeDefined();
+      expect(result._meta).toHaveProperty("detectedEcosystem");
+      expect(result._meta).toHaveProperty("detectionMethod");
+      expect(result._meta).toHaveProperty("contextHint");
+      // Since we're in a directory with package.json, should detect from codebase
+      expect(result._meta?.detectionMethod).toBe("codebase");
+      expect(result._meta?.manifestFiles).toBeDefined();
+    });
+
+    it("returns _meta with query detection method when language is in query", async () => {
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "Python http client" });
+      expect(result.isError).toBeUndefined();
+      // Should detect from query keywords, not codebase
+      expect(result._meta).toBeDefined();
+      expect(result._meta?.detectionMethod).toBe("query");
+      expect(result._meta?.detectedEcosystem).toBe("pypi");
+      expect(result._meta?.manifestFiles).toBeUndefined(); // No manifest files when detecting from query
+    });
+
+    it("uses explicit ecosystem parameter when provided", async () => {
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "http client", ecosystem: "crates" });
+      expect(result.isError).toBeUndefined();
+      const text = String(result.content[0].text);
+      const data = JSON.parse(text) as { searchedEcosystems?: string[] };
+      // Should use explicit ecosystem, not detect from codebase
+      expect(data.searchedEcosystems).toEqual(["crates"]);
+      expect(result._meta?.detectionMethod).toBe("explicit");
+      expect(result._meta?.detectedEcosystem).toBe("crates");
+    });
+
+    it("includes suggestion in response when detected from codebase", async () => {
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "validation library" });
+      expect(result.isError).toBeUndefined();
+      const text = String(result.content[0].text);
+      const data = JSON.parse(text) as { suggestion?: string };
+      // Should include STRONG directive to use ecosystem parameter and NOT search others
+      expect(data.suggestion).toBeDefined();
+      expect(data.suggestion).toContain('CRITICAL');
+      expect(data.suggestion).toContain('Do NOT search other ecosystems');
+      expect(data.suggestion).toContain('ecosystem="');
+    });
+
+    it("handles errors gracefully", async () => {
       vi.spyOn(providers, "searchPackages").mockRejectedValue(new Error("Network error"));
-      const tool = tools.find(t => t.name === "search_packages")!;
-      const result = await tool.handler({ ecosystem: "npm", query: "fail" });
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("Network error");
-    });
-  });
-
-  describe("get_registry_readme", () => {
-    it("fetches and truncates readme", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0", readme: "This is a very long readme" });
-      const tool = tools.find(t => t.name === "get_registry_readme")!;
-      const result = await tool.handler({ ecosystem: "npm", name: "pkg", truncateAt: 7 });
+      const tool = tools.find(t => t.name === "smart_search")!;
+      const result = await tool.handler({ query: "python test" });
+      // smart_search uses Promise.allSettled, so it doesn't fail completely
       expect(result.isError).toBeUndefined();
-      expect(result.content[0].text).toContain("This is");
-    });
-
-    it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", readme: "ok" });
-      const spy = vi.spyOn(providers, "getRegistryReadme");
-      const tool = tools.find(t => t.name === "get_registry_readme")!;
-      await tool.handler({ ecosystem: "npm", name: "cached" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockRejectedValue(new Error("Not found"));
-      const tool = tools.find(t => t.name === "get_registry_readme")!;
-      const result = await tool.handler({ ecosystem: "npm", name: "missing" });
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("Not found");
-    });
-
-    it("falls back when readme is missing", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0" });
-      const tool = tools.find(t => t.name === "get_registry_readme")!;
-      const result = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(result.content[0].text).toContain("README not available");
+      expect(result.content[0].text).toContain("searchedEcosystems");
     });
   });
 
-  describe("get_registry_versions", () => {
-    it("fetches versions", async () => {
-      vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({ name: "pkg", versions: [{ version: "1.0.0", date: "2024-01-01" }] });
-      const tool = tools.find(t => t.name === "get_registry_versions")!;
-      const result = await tool.handler({ ecosystem: "rubygems", name: "pkg" });
+  describe("smart_package_info", () => {
+    it("detects ecosystem and fetches info", async () => {
+      vi.spyOn(providers, "getRegistryInfo").mockResolvedValue({ ecosystem: "npm", name: "react", version: "18.0.0", repository: "http://github.com/facebook/react" });
+      const tool = tools.find(t => t.name === "smart_package_info")!;
+      const result = await tool.handler({ packageName: "react" });
       expect(result.isError).toBeUndefined();
-      const data = JSON.parse(result.content[0].text) as { versions: { version: string }[] };
-      expect(data.versions).toHaveLength(1);
+      expect(result.content[0].text).toContain("detectedEcosystem");
     });
 
-    it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", versions: [] });
-      const spy = vi.spyOn(providers, "getRegistryVersions");
-      const tool = tools.find(t => t.name === "get_registry_versions")!;
-      await tool.handler({ ecosystem: "crates", name: "cached" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(providers, "getRegistryVersions").mockRejectedValue(new Error("Failed"));
-      const tool = tools.find(t => t.name === "get_registry_versions")!;
-      const result = await tool.handler({ ecosystem: "npm", name: "fail" });
+    it("handles detection failure", async () => {
+      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 0, results: [] });
+      const tool = tools.find(t => t.name === "smart_package_info")!;
+      const result = await tool.handler({ packageName: "unknownpkg123" });
       expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Could not detect ecosystem");
     });
   });
 
-  describe("get_registry_downloads", () => {
-    it("fetches downloads (npm)", async () => {
-      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 5000, start: "2024-01-01", end: "2024-01-07", package: "pkg" });
-      const tool = tools.find(t => t.name === "get_registry_downloads")!;
-      const result = await tool.handler({ ecosystem: "npm", name: "pkg" });
+  describe("smart_get_readme", () => {
+    it("fetches readme with auto-detection", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "react", version: "18.0.0", readme: "# React\nLibrary" });
+      const tool = tools.find(t => t.name === "smart_get_readme")!;
+      const result = await tool.handler({ packageName: "react" });
       expect(result.isError).toBeUndefined();
-      const data = JSON.parse(result.content[0].text) as { downloads: number };
-      expect(data.downloads).toBe(5000);
-    });
-
-    it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ downloads: 1, package: "cached" });
-      const spy = vi.spyOn(providers, "getRegistryDownloads");
-      const tool = tools.find(t => t.name === "get_registry_downloads")!;
-      await tool.handler({ ecosystem: "crates", name: "cached" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(providers, "getRegistryDownloads").mockRejectedValue(new Error("API error"));
-      const tool = tools.find(t => t.name === "get_registry_downloads")!;
-      const result = await tool.handler({ ecosystem: "rubygems", name: "fail" });
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("API error");
+      expect(result.content[0].text).toContain("detectedEcosystem");
     });
   });
 
-  describe("get_registry_dependencies", () => {
-    it("fetches dependencies", async () => {
-      vi.spyOn(providers, "getRegistryDependencies").mockResolvedValue({ name: "pkg", version: "1.0.0", dependencies: [{ name: "dep", version: "^1" }] });
-      const tool = tools.find(t => t.name === "get_registry_dependencies")!;
-      const result = await tool.handler({ ecosystem: "npm", name: "pkg" });
+  describe("smart_get_usage_snippet", () => {
+    it("extracts usage snippet with auto-detection", async () => {
+      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "react", version: "18.0.0", readme: "## Usage\n```js\nconst x = 1;\n```" });
+      const tool = tools.find(t => t.name === "smart_get_usage_snippet")!;
+      const result = await tool.handler({ packageName: "react" });
       expect(result.isError).toBeUndefined();
-      const data = JSON.parse(result.content[0].text) as { dependencies: unknown[] };
-      expect(data.dependencies).toHaveLength(1);
-    });
-
-    it("uses cache when available", async () => {
-      vi.spyOn(cache, "cacheGet").mockReturnValue({ name: "cached", dependencies: [] });
-      const spy = vi.spyOn(providers, "getRegistryDependencies");
-      const tool = tools.find(t => t.name === "get_registry_dependencies")!;
-      await tool.handler({ ecosystem: "npm", name: "cached" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("handles errors", async () => {
-      vi.spyOn(providers, "getRegistryDependencies").mockRejectedValue(new Error("Failed"));
-      const tool = tools.find(t => t.name === "get_registry_dependencies")!;
-      const result = await tool.handler({ ecosystem: "pypi", name: "fail" });
-      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("snippet");
     });
   });
 
-  describe("ecosystem versions tools", () => {
-    it("get_package_readme returns content with metadata", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0", readme: "# x", repository: "r", homepage: "h" });
-      const tool = tools.find(t => t.name === "get_package_readme")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.content[0].text).toContain("# x");
-      expect(providers.getRegistryReadme).toHaveBeenCalled();
+  describe("smart_get_versions", () => {
+    it("fetches versions with auto-detection", async () => {
+      vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({ name: "react", versions: [{ version: "18.0.0", date: "2022-03-29" }] });
+      const tool = tools.find(t => t.name === "smart_get_versions")!;
+      const result = await tool.handler({ packageName: "react" });
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain("detectedEcosystem");
     });
+  });
 
-    it("get_package_readme uses cache", async () => {
-      const cg = vi.spyOn(cache, "cacheGet");
-      cg.mockReturnValueOnce("CACHED");
-      const spy = vi.spyOn(providers, "getRegistryReadme");
-      const tool = tools.find(t => t.name === "get_package_readme")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.content[0].text).toBe("CACHED");
-      expect(spy).not.toHaveBeenCalled();
+  describe("smart_get_dependencies", () => {
+    it("fetches dependencies with auto-detection", async () => {
+      vi.spyOn(providers, "getRegistryDependencies").mockResolvedValue({ name: "react", version: "18.0.0", dependencies: [{ name: "loose-envify", version: "^1.1.0" }] });
+      const tool = tools.find(t => t.name === "smart_get_dependencies")!;
+      const result = await tool.handler({ packageName: "react" });
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain("detectedEcosystem");
     });
+  });
 
-    it("get_package_readme truncates when requested", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0", readme: "ABCDEFGHIJ" });
-      const tool = tools.find(t => t.name === "get_package_readme")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg", truncateAt: 4 });
-      expect(res.content[0].text).toContain("ABCD");
+  describe("smart_get_downloads", () => {
+    it("fetches downloads with auto-detection", async () => {
+      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ package: "react", downloads: 50000000 });
+      const tool = tools.find(t => t.name === "smart_get_downloads")!;
+      const result = await tool.handler({ packageName: "react", period: "week" });
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain("detectedEcosystem");
     });
+  });
 
-    it("get_package_readme handles missing readme gracefully", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", version: "1.0.0" });
-      const tool = tools.find(t => t.name === "get_package_readme")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.content[0].text).toContain("README not available");
-    });
-
-    it("get_package_readme handles errors", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockRejectedValue(new Error("err"));
-      const tool = tools.find(t => t.name === "get_package_readme")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.isError).toBe(true);
-    });
-
-    it("get_package_info returns enriched info", async () => {
-      vi.spyOn(providers, "getRegistryInfo").mockResolvedValue({ ecosystem: "npm", name: "pkg", version: "1.0.0", downloadsLastWeek: 100 });
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      const data = JSON.parse(res.content[0].text) as { downloadsLastWeek: number };
-      expect(data.downloadsLastWeek).toBe(100);
-    });
-
-    it("get_package_info uses cache", async () => {
-      const cg = vi.spyOn(cache, "cacheGet");
-      cg.mockReturnValueOnce({ ok: true });
-      const spy = vi.spyOn(providers, "getRegistryInfo");
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.content[0].text).toContain("ok");
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("get_package_info handles errors", async () => {
-      vi.spyOn(providers, "getRegistryInfo").mockRejectedValue(new Error("x"));
-      const tool = tools.find(t => t.name === "get_package_info")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.isError).toBe(true);
-    });
-
-    it("get_usage_snippet extracts snippet", async () => {
-      const snippet = await import("../src/snippet.js");
-      vi.spyOn(providers, "getRegistryReadme").mockResolvedValue({ name: "pkg", readme: "```js\ncode\n```" });
-      vi.spyOn(snippet, "extractUsageSnippet").mockReturnValue({ code: "code", language: "js" });
-      const tool = tools.find(t => t.name === "get_usage_snippet")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      const data = JSON.parse(res.content[0].text) as { snippet: { code: string } };
-      expect(data.snippet.code).toBe("code");
-    });
-
-    it("get_usage_snippet handles errors", async () => {
-      vi.spyOn(providers, "getRegistryReadme").mockRejectedValue(new Error("x"));
-      const tool = tools.find(t => t.name === "get_usage_snippet")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.isError).toBe(true);
-    });
-
-    it("get_package_versions passes options", async () => {
-      vi.spyOn(providers, "getRegistryVersions").mockResolvedValue({ name: "pkg", versions: [] });
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      await tool.handler({ ecosystem: "npm", name: "pkg", limit: 5, since: "2024-01-01" });
-      expect(providers.getRegistryVersions).toHaveBeenCalledWith("npm", "pkg", { limit: 5, since: "2024-01-01" });
-    });
-
-    it("get_package_versions uses cache", async () => {
-      const cg = vi.spyOn(cache, "cacheGet");
-      cg.mockReturnValueOnce({ name: "pkg", versions: [] });
-      const spy = vi.spyOn(providers, "getRegistryVersions");
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("get_package_versions handles errors", async () => {
-      vi.spyOn(providers, "getRegistryVersions").mockRejectedValue(new Error("bad"));
-      const tool = tools.find(t => t.name === "get_package_versions")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.isError).toBe(true);
-    });
-
-    it("get_package_dependencies passes npm-only knobs", async () => {
-      vi.spyOn(providers, "getRegistryDependencies").mockResolvedValue({ name: "pkg", version: "1.0.0", dependencies: [] });
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      await tool.handler({ ecosystem: "npm", name: "pkg", depth: 2, includeDevDependencies: true });
-      expect(providers.getRegistryDependencies).toHaveBeenCalledWith("npm", "pkg", undefined, { depth: 2, includeDevDependencies: true });
-    });
-
-    it("get_package_dependencies uses cache", async () => {
-      const cg = vi.spyOn(cache, "cacheGet");
-      cg.mockReturnValueOnce({ name: "pkg", dependencies: [] });
-      const spy = vi.spyOn(providers, "getRegistryDependencies");
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("get_package_dependencies handles errors", async () => {
-      vi.spyOn(providers, "getRegistryDependencies").mockRejectedValue(new Error("oops"));
-      const tool = tools.find(t => t.name === "get_package_dependencies")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.isError).toBe(true);
-    });
-
-    it("get_package_downloads delegates", async () => {
-      vi.spyOn(providers, "getRegistryDownloads").mockResolvedValue({ downloads: 1, package: "pkg" });
-      const tool = tools.find(t => t.name === "get_package_downloads")!;
-      await tool.handler({ ecosystem: "rubygems", name: "pkg", period: "month" });
-      expect(providers.getRegistryDownloads).toHaveBeenCalledWith("rubygems", "pkg", "month");
-    });
-
-    it("get_package_downloads uses cache", async () => {
-      const cg = vi.spyOn(cache, "cacheGet");
-      cg.mockReturnValueOnce({ downloads: 1 });
-      const spy = vi.spyOn(providers, "getRegistryDownloads");
-      const tool = tools.find(t => t.name === "get_package_downloads")!;
-      await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("get_package_downloads handles errors", async () => {
-      vi.spyOn(providers, "getRegistryDownloads").mockRejectedValue(new Error("boom"));
-      const tool = tools.find(t => t.name === "get_package_downloads")!;
-      const res = await tool.handler({ ecosystem: "npm", name: "pkg" });
-      expect(res.isError).toBe(true);
-    });
-
-    it("compare_packages works", async () => {
-      vi.spyOn(providers, "comparePackagesGeneric").mockResolvedValue([{ ecosystem: "npm", name: "a" } as unknown as providers.UnifiedComparison]);
+  describe("compare_packages", () => {
+    it("compares packages across ecosystems", async () => {
+      vi.spyOn(providers, "comparePackagesGeneric").mockResolvedValue([
+        { ecosystem: "npm", name: "axios", version: "1.0.0", downloadsLastWeek: 100, stars: 100000, forks: 1000, license: "MIT", error: undefined },
+        { ecosystem: "pypi", name: "requests", version: "2.28.0", downloadsLastWeek: 0, stars: 50000, forks: 500, license: "Apache-2.0", error: undefined },
+      ]);
       const tool = tools.find(t => t.name === "compare_packages")!;
-      const res = await tool.handler({ items: [{ ecosystem: "npm", name: "a" }] });
-      const data = JSON.parse(res.content[0].text) as unknown[];
-      expect(data).toHaveLength(1);
+      const result = await tool.handler({ items: [{ ecosystem: "npm", name: "axios" }, { ecosystem: "pypi", name: "requests" }] });
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain("axios");
+      expect(result.content[0].text).toContain("requests");
     });
 
-    it("compare_packages uses cache", async () => {
-      const cg = vi.spyOn(cache, "cacheGet");
-      cg.mockReturnValueOnce([{ name: "a" }]);
-      const spy = vi.spyOn(providers, "comparePackagesGeneric");
+    it("handles errors", async () => {
+      vi.spyOn(providers, "comparePackagesGeneric").mockRejectedValue(new Error("Failed"));
       const tool = tools.find(t => t.name === "compare_packages")!;
-      await tool.handler({ items: [{ ecosystem: "npm", name: "a" }] });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("compare_packages handles errors", async () => {
-      vi.spyOn(providers, "comparePackagesGeneric").mockRejectedValue(new Error("fail"));
-      const tool = tools.find(t => t.name === "compare_packages")!;
-      const res = await tool.handler({ items: [{ ecosystem: "npm", name: "a" }] });
-      expect(res.isError).toBe(true);
-    });
-
-    it("search_by_keywords builds query and delegates", async () => {
-      vi.spyOn(providers, "searchPackages").mockResolvedValue({ total: 1, results: [] });
-      const tool = tools.find(t => t.name === "search_by_keywords")!;
-      await tool.handler({ ecosystem: "npm", keywords: ["react", "hooks"], operator: "AND", size: 5 });
-      expect(providers.searchPackages).toHaveBeenCalledWith("npm", "react hooks", 5, 0);
-    });
-
-    it("search_by_keywords handles errors", async () => {
-      vi.spyOn(providers, "searchPackages").mockRejectedValue(new Error("err"));
-      const tool = tools.find(t => t.name === "search_by_keywords")!;
-      const res = await tool.handler({ ecosystem: "npm", keywords: ["a"], operator: "OR", size: 3 });
-      expect(res.isError).toBe(true);
+      const result = await tool.handler({ items: [{ ecosystem: "npm", name: "test" }] });
+      expect(result.isError).toBe(true);
     });
   });
 });
