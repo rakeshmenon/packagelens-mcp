@@ -7,6 +7,10 @@ $PNPM typecheck || exit 1
 # Run lint-staged on staged files (lint + related tests)
 $PNPM lint-staged
 
+# Run full coverage check to enforce 100% threshold
+echo "Running coverage check (100% required)..."
+$PNPM coverage || exit 1
+
 # Generate badges from coverage data if coverage exists
 if [ -f "coverage/coverage-summary.json" ]; then
   echo "Generating badges from coverage data..."
